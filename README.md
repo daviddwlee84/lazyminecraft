@@ -1,0 +1,71 @@
+# lazyminecraft
+
+A terminal console and scriptable CLI for small, on-demand Java and Bedrock servers. Point it at Linux hosts you own, or plan a dedicated Azure VM. Start a session, inspect backups, and stop with a verified snapshot before releasing compute. No panel database or always-on controller.
+
+**Experimental.** Test a disposable copy before trusting a family world. The Azure path requires a live smoke test in your subscription. This is not the Java sleep proxy [lazymc](https://github.com/timvisee/lazymc), a protocol bridge or a world converter. Not an official Minecraft product.
+
+## Build or update
+
+On Linux or macOS with Go 1.26.5+, run `go install github.com/daviddwlee84/lazyminecraft/cmd/lazyminecraft@main` to install or refresh the CLI. For a repeatable build, check out a reviewed commit and run `go install ./cmd/lazyminecraft`. Updating the CLI does not upgrade a game or restart a server. Review template changes before deploying again.
+
+The **host** needs Linux, Python 3.12+, Docker Engine with Compose v2+, a user systemd session with lingering enabled, and [restic](https://restic.readthedocs.io/) 0.18.1+ on the regular system PATH. Use an account with Docker access, not an untrusted shared host. The Azure template provisions these dependencies. For SSH, configure a native OpenSSH alias, verify its host key, and test `ssh -oBatchMode=yes ALIAS true`. The CLI does not discover or probe unregistered hosts.
+
+## First server
+
+Use the [example TOML](examples/config.toml) for SSH/Azure, or register a local Linux test server. Review the [Minecraft EULA](https://www.minecraft.net/eula) first. Substitute your own player names and a game version available from the vendor. Some older Bedrock build URLs return 404; the tool does not silently upgrade your world.
+
+```sh
+# On the host: choose a new path. Preserve the password separately, outside this VM.
+mkdir -p "$HOME/mc"
+(umask 077; set -C; openssl rand -hex 32 > "$HOME/mc/demo.password")
+
+lazyminecraft servers add demo --host local --dir "$HOME/mc/demo" \
+  --edition java --version 1.21.4 --players ExamplePlayer --accept-eula --yes
+lazyminecraft servers list
+lazyminecraft deploy demo --dry-run
+# Choose ONE: deploy for a fresh world, OR import a copy before the first deploy.
+lazyminecraft deploy demo --yes
+lazyminecraft status demo
+lazyminecraft backup list demo --json
+lazyminecraft stop demo --yes
+lazyminecraft start demo --yes
+```
+
+For Java Fabric use `--fabric` (no automatic mod installation). For Bedrock use e.g. `--edition bedrock --version 1.26.71.1`. See [world import](docs/import.md) for stopped server copies, Java saves, iPad folders, `.mcworld`, split ZIP and GitHub Release assets. Import and restore perform a private boot and stop; use `start` to allow connections after reviewing the copy. Do not change the deployment identity in place; choose a new ID and empty directory for a different version or world.
+
+Bare `lazyminecraft` opens the TUI in a terminal: arrows or `j/k` select, `/` filters, Enter opens actions, `?` shows bindings. The dashboard covers status, deploy, start, stop, snapshots and Azure estimates. Registration, import, restore, migration and billable provisioning are explicit CLI commands. Mutations require a review in the TUI or `--yes` in the CLI. `--dry-run` previews the target without running remote checks; it is not proof of reachability. `--json` keeps diagnostics off stdout. After an interruption, recheck the host; cancellation is not rollback.
+
+Configuration precedence: `--config PATH`, `LAZYMINECRAFT_CONFIG`, `$XDG_CONFIG_HOME/lazyminecraft/config.toml` (default `~/.config/lazyminecraft/config.toml`). Operation markers live in `$XDG_STATE_HOME/lazyminecraft` (default `~/.local/state/lazyminecraft`). Use absolute paths without spaces. Do not put secrets in TOML. Each server needs an isolated directory, repository and Compose project ID. All IDs on a given Docker host must be unique, even across registries.
+
+Local games bind loopback. SSH games publish to the host network, so restrict access **before** deployment. Only the game port is published; the game console stays in the Compose network. Java uses TCP 25565. Bedrock uses UDP 19132 plus TCP signaling on 1.26.50+; specify the advertised IPv4 address with `public_ip` for a non-Azure SSH server behind NAT. Forward both protocols for current Bedrock. See [NetherNet notes](https://github.com/itzg/docker-minecraft-bedrock-server#nethernet); a successful local ping cannot prove a client can join. `--port` changes the published port on non-Azure hosts.
+
+## Azure, manually on demand
+
+Read [the Azure setup and cost checklist](docs/azure.md) **before applying**. Start with a new resource group, a dedicated VM and a private Blob container. Edit the example, review the allowlist, set `accept_eula = true` only if you agree, then run:
+
+```sh
+lazyminecraft azure plan family --concurrent 5 --hours 60 --world-gib 4
+lazyminecraft azure apply family --dry-run
+# Billable. Repeat the same sizing flags used to plan.
+lazyminecraft azure apply family --concurrent 5 --hours 60 --world-gib 4 --yes
+# Set up SSH and provision the password as described in docs/azure.md.
+lazyminecraft world inspect ./family.mcworld
+lazyminecraft world import family ./family.mcworld --yes
+lazyminecraft start family --yes
+# When everyone has left:
+lazyminecraft stop family --yes
+```
+
+`stop` on Azure requires a fresh full snapshot receipt and checks `PowerState/deallocated`. A failed step can leave the VM **billable**. No idle shutdown, automatic deletion or external wake proxy. A deallocated VM cannot serve SSH queries; use restic with independent storage access for offline recovery.
+
+## Backup and recovery
+
+- [Bedrockifier](https://github.com/Kaiede/Bedrockifier) coordinates live game saves every hour. A systemd user timer checks for a completed archive every five minutes and sends it with selected side files to encrypted restic storage. It retains the latest two local archives after successful publication. Check `systemctl --user status lmc-ID.timer`, `journalctl --user -u lmc-ID.service` and `lazyminecraft status ID`. A local repository beside the world tests recovery but does **not** protect against host failure. Use an independent mount or Blob.
+- `stop` requires zero observed players and a normal game exit. It backs up the stopped world, a manifest, level checksum, settings without console secrets, and selected allowlist, moderation, pack and mod files. This is a managed game snapshot, **not** a VM image. Arbitrary plugin data outside these paths is not included. Keep your registry and recovery password separately. Trust the source: full restore can include executable mods. Never edit live world files.
+- `backup list ID --json` lists `archive` and `full` snapshots. A publisher run applies 24 hourly, 14 daily and 4 weekly retention per tag group. Test `restic check` and an actual restore regularly. For an `archive` snapshot use restic to restore the archive to a clean temporary directory, then `world inspect` / `world import` it to an unused target.
+- Register a **different** destination with the same world name, edition, loader and game version. Its account must read the source repository at the configured path (shared mount or Blob permissions) using a copy of the original password. Keep a separate repository for new snapshots. For a full recovery drill use `lazyminecraft restore NEW --from OLD --snapshot FULL_ID --yes`. The command runs `restic restore --verify`, checks the manifest and level checksum and tests the new copy without publishing game ports.
+- To move the active world, use `lazyminecraft migrate OLD --to NEW --dry-run`, then `--yes` instead of `--dry-run`. This stops and retires the source, then tests the copy. Confirm the new connection with `lazyminecraft start NEW --yes`. Keep the source offline. The old VM is still allocated; deallocate manually after verification. To roll back **before new writes**, stop the destination, confirm it cannot accept players, then remove only the `retired` marker in the old deployment and start the old server. After new writes, take a fresh snapshot and migrate back to an empty target instead. Never run both copies as authoritative.
+
+## Development
+
+Run `go test -race ./...`, `go vet ./...`, `go build ./cmd/lazyminecraft` and `bicep build templates/azure/main.bicep --stdout >/dev/null`. For a local smoke test use the first-server sequence with a unique directory, port and ID, verify the timer publishes an archive, then restore into a second empty directory and check a known landmark and player inventory before switching.

@@ -1,0 +1,18 @@
+name: lmc-${ID}
+services:
+  game:
+    image: ${IMAGE}
+    stdin_open: true
+    tty: true
+    stop_grace_period: 3m
+    volumes: ["./data:/data"]
+    environment: ${ENV}
+    ports: ${PORTS}
+  backup:
+    image: kaiede/minecraft-bedrock-backup@sha256:2f958344fe62f3b4a537ad9db3b4751457cb50f03fb5e1e183276facc23782d8
+    volumes:
+      - ./backup-config:/config
+      - ./backup.yml:/config/config.yml:ro
+      - ./archives:/data
+      - ./data:/server:ro
+    restart: on-failure:5

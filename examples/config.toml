@@ -1,0 +1,38 @@
+# Copy only the hosts you want. All file paths except ssh_key_file are on the host.
+[hosts.lab]
+ssh = "mc-lab"
+
+[servers.demo]
+host = "lab"
+dir = "/srv/minecraft/demo"
+edition = "java"
+version = "1.21.4"
+world = "world"
+players = "ExamplePlayer"
+fabric = false
+accept_eula = false
+repository = "/mnt/backups/demo"
+password_file = "/home/example/.restic-demo"
+
+[hosts.cloud]
+ssh = "mc-cloud"
+[hosts.cloud.azure]
+subscription = "00000000-0000-0000-0000-000000000000"
+group = "example-game-rg"
+vm = "example-game"
+region = "japaneast"
+storage = "replacewithuniquename"
+ssh_key_file = "/home/example/.ssh/id_ed25519.pub"
+admin_cidr = "192.0.2.1/32"
+game_cidr = "198.51.100.1/32"
+
+[servers.family]
+host = "cloud"
+dir = "/srv/lazyminecraft/family"
+edition = "bedrock"
+version = "1.26.71.1"
+world = "world"
+players = "ExamplePlayer"
+accept_eula = false
+repository = "azure:backups:/family"
+password_file = "/home/mcadmin/.restic-family"

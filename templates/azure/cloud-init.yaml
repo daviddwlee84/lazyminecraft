@@ -1,0 +1,31 @@
+#cloud-config
+package_update: true
+packages: [docker.io, docker-compose-v2, python3, jq, unzip, curl, bzip2]
+runcmd:
+  - |
+    set -eu
+    disk=/dev/disk/azure/scsi1/lun0
+    test -b "$disk"
+    if [ -z "$(wipefs -n --noheadings -o TYPE "$disk")" ]; then
+      mkfs.ext4 -L mcdata "$disk"
+    fi
+    test "$(blkid -s TYPE -o value "$disk")" = ext4
+    uuid=$(blkid -s UUID -o value "$disk")
+    test -n "$uuid"
+    root=/srv/lazyminecraft
+    mkdir -p "$root"
+    printf 'UUID=%s %s ext4 defaults,nofail 0 2\n' "$uuid" "$root" >> /etc/fstab
+    mount "$root"
+    mountpoint -q "$root"
+    chown mcadmin:mcadmin "$root"
+    chmod 750 "$root"
+    tmp=$(mktemp -d)
+    curl --retry 4 -fLsS https://github.com/restic/restic/releases/download/v0.18.1/restic_0.18.1_linux_amd64.bz2 -o "$tmp/restic.bz2"
+    printf '680838f19d67151adba227e1570cdd8af12c19cf1735783ed1ba928bc41f363d  %s\n' "$tmp/restic.bz2" | sha256sum -c -
+    bunzip2 "$tmp/restic.bz2"
+    install -m 0755 "$tmp/restic" /usr/local/bin/restic
+    rm "$tmp/restic"
+    rmdir "$tmp"
+    systemctl enable --now docker
+    usermod -aG docker mcadmin
+    loginctl enable-linger mcadmin

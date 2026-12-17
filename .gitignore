@@ -1,0 +1,6 @@
+/lazyminecraft
+*.test
+__pycache__/
+.env
+*.mcworld
+*.zip

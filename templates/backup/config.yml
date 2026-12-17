@@ -1,0 +1,13 @@
+containers:
+  ${EDITION}:
+    - name: game
+      ${CONSOLE}
+      worlds: ["/server/${WORLD}"]
+schedule:
+  interval: 1h
+  startupDelay: 10s
+  runInitialBackup: true
+trim:
+  trimDays: 1
+  keepDays: 2
+  minKeep: 2
