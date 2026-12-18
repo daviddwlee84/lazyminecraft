@@ -2,11 +2,11 @@
 
 A terminal console and scriptable CLI for small, on-demand Java and Bedrock servers. Point it at Linux hosts you own, or plan a dedicated Azure VM. Start a session, inspect backups, and stop with a verified snapshot before releasing compute. No panel database or always-on controller.
 
-**Experimental.** Test a disposable copy before trusting a family world. The Azure path requires a live smoke test in your subscription. This is not the Java sleep proxy [lazymc](https://github.com/timvisee/lazymc), a protocol bridge or a world converter. Not an official Minecraft product.
+**Experimental.** Test a disposable copy before trusting a family world. A Bedrock deployment on Azure was tested with an iPad, remote logs and an encrypted Blob archive. Rehearse recovery in your own subscription. This is not the Java sleep proxy [lazymc](https://github.com/timvisee/lazymc), a protocol bridge or a world converter. Not an official Minecraft product.
 
 ## Build or update
 
-On Linux or macOS with Go 1.26.5+, run `go install github.com/daviddwlee84/lazyminecraft/cmd/lazyminecraft@main` to install or refresh the CLI. For a repeatable build, check out a reviewed commit and run `go install ./cmd/lazyminecraft`. Updating the CLI does not upgrade a game or restart a server. Review template changes before deploying again.
+On Linux or macOS with Go 1.26.5+, run `go install github.com/daviddwlee84/lazyminecraft/cmd/lazyminecraft@v0.1.0` for the first release, or use `@latest` for the latest tagged version. Alternatively, download the matching Linux or macOS archive from [Releases](https://github.com/daviddwlee84/lazyminecraft/releases), verify it against `SHA256SUMS`, extract it and put the executable on PATH. Run `lazyminecraft --version` to confirm. `lazyminecraft upgrade --check` checks the latest release via `gh`. Upgrades are manual: repeat your original installation method and check `command -v lazyminecraft` to avoid shadowed binaries. The CLI cannot infer ownership of a copied binary and will not overwrite it. For a repeatable build, check out a reviewed commit and run `go install ./cmd/lazyminecraft`. Updating the CLI does not upgrade a game or restart a server. Review template changes before deploying again.
 
 The **host** needs Linux, Python 3.12+, Docker Engine with Compose v2+, a user systemd session with lingering enabled, and [restic](https://restic.readthedocs.io/) 0.18.1+ on the regular system PATH. Use an account with Docker access, not an untrusted shared host. The Azure template provisions these dependencies. For SSH, configure a native OpenSSH alias, verify its host key, and test `ssh -oBatchMode=yes ALIAS true`. The CLI does not discover or probe unregistered hosts.
 
@@ -57,6 +57,23 @@ lazyminecraft stop family --yes
 ```
 
 `stop` on Azure requires a fresh full snapshot receipt and checks `PowerState/deallocated`. A failed step can leave the VM **billable**. No idle shutdown, automatic deletion or external wake proxy. A deallocated VM cannot serve SSH queries; use restic with independent storage access for offline recovery.
+
+## Live administration
+
+```sh
+lazyminecraft logs family -n 40
+lazyminecraft logs family -f                 # Ctrl+C stops the reader, not the game
+lazyminecraft logs family --service backup
+lazyminecraft allowlist list family
+lazyminecraft allowlist add family "New Player" --dry-run
+lazyminecraft allowlist add family "New Player" --yes
+lazyminecraft allowlist remove family "New Player" --yes
+lazyminecraft azure costs family             # subscription, not just this server
+```
+
+Log access uses Docker locally or your verified SSH alias; no logging endpoint is published. Logs can contain player identifiers. Live allowlist editing is Bedrock-only. `players` seeds a new deployment; the host's `data/allowlist.json` is authoritative afterwards. Use the commands, not edits to the registry. Add/remove sends a native command and checks that BDS persisted the result. Removing an entry is not a kick. The last entry is protected. Before editing an older deployment, reconcile its Compose template with the updated CLI during maintenance so the old `ALLOW_LIST_USERS` environment cannot reset changes on restart.
+
+[Cost reporting](docs/costs.md) is read-only. Your optional `--limit` is a scenario in the subscription's billing currency, not a spending cap, remaining credit or shutdown policy.
 
 ## Backup and recovery
 

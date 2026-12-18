@@ -2,6 +2,7 @@
 import base64
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -67,7 +68,12 @@ def render(private):
                UID=str(0 if rootless else os.getuid()), GID=str(0 if rootless else os.getgid()))
     if bedrock:
         image = 'itzg/minecraft-bedrock-server@sha256:0b9601c0c543b0e47a7fb830c1a385eb6287bac7c6bc655ac239417e89841c02'
-        env.update(ALLOW_LIST='true', ALLOW_LIST_USERS=s['Players'], ENABLE_SSH='TRUE')
+        env.update(ALLOW_LIST='true', ENABLE_SSH='TRUE')
+        file = Path('data/allowlist.json')
+        if not file.exists():
+            require(not Path('initialized').exists(), 'missing allowlist; refusing to reset access')
+            file.write_text(json.dumps([{'name': n.strip(), 'ignoresPlayerLimit': False} for n in s['Players'].split(',')]))
+        read_allowlist()
         port = '19132:19132/udp'
         console = 'ssh: game:2222\n      passwordFile: /server/.remote-console.yaml'
     else:
@@ -89,7 +95,13 @@ def render(private):
             req = urllib.request.Request('http://169.254.169.254/metadata/instance/network/interface/0/ipv4/ipAddress/0/publicIpAddress?api-version=2021-02-01&format=text', headers={'Metadata':'true'})
             with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req,timeout=5) as response:
                 ip = response.read().decode().strip()
-            require(ip, 'missing Azure public address')
+            if not ip:
+                req = urllib.request.Request('http://169.254.169.254/metadata/loadbalancer?api-version=2020-10-01', headers={'Metadata':'true'})
+                with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=5) as response:
+                    frontend = json.load(response)['loadbalancer']['publicIpAddresses']
+                require(len(frontend) == 1, 'expected a single Azure public address')
+                ip = frontend[0]['frontendIpAddress']
+            require(ipaddress.IPv4Address(ip).is_global, 'invalid Azure public address')
         elif cfg['ssh']:
             require(s['PublicIP'], 'configure public_ip on this SSH Bedrock server')
         env['SERVER_PUBLIC_IP'] = ip
@@ -120,6 +132,11 @@ def boot(private):
     setup_repo()
     render(private)
     compose('up', '-d', '--wait', '--wait-timeout', '420', 'game')
+    # NetherNet answers the health probe before the initial world save.
+    for _ in range(90):
+        if valid(world):
+            break
+        time.sleep(1)
     require(valid(world), 'expected world not found after startup')
     Path('initialized').touch()
     if private:
@@ -235,6 +252,41 @@ def ingest():
         Path(tmp).rename(world)
 
 
+def read_allowlist():
+    entries = json.loads(Path('data/allowlist.json').read_text())
+    names = [item['name'] for item in entries]
+    require(names and all(isinstance(n, str) and n.strip() for n in names), 'empty or invalid allowlist')
+    return names
+
+
+def allowlist():
+    require(bedrock, 'live allowlist requires Bedrock')
+    names = read_allowlist()
+    if action != 'allowlist list':
+        name = cfg['player']
+        require(re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_ ]{0,31}', name) and name == name.strip(), 'invalid Gamertag')
+        add = action == 'allowlist add'
+        match = next((n for n in names if n.casefold() == name.casefold()), None)
+        if add == (match is None):
+            require(add or len(names) > 1, 'cannot remove the last player')
+            require(compose('ps', '-q', 'game'), 'start the server before editing the live allowlist')
+            verb = 'add' if add else 'remove'
+            uid = compose('exec', '-T', 'game', 'stat', '-c', '%u:%g', '/data')
+            require(re.fullmatch(r'[0-9]+:[0-9]+', uid), 'cannot resolve server user')
+            compose('exec', '-T', '--user', uid, 'game', 'send-command', f'allowlist {verb} "{match or name}"')
+            for _ in range(40):
+                time.sleep(0.25)
+                try:
+                    names = read_allowlist()
+                except json.JSONDecodeError:
+                    continue
+                if any(n.casefold() == name.casefold() for n in names) == add:
+                    break
+            else:
+                raise ValueError('change not confirmed; recheck the list and server logs')
+    print(json.dumps(names))
+
+
 def main():
     managed_disk()
     os.environ.update(RESTIC_PASSWORD_FILE=s['PasswordFile'], RESTIC_REPOSITORY=s['Repo'])
@@ -260,8 +312,18 @@ def main():
     owner, settings = json.loads(Path('owner.json').read_text())
     settings.setdefault('PublicIP', '')
     require(owner == key and settings == s, 'unmanaged directory or configuration drift; use a new target')
-    lock = open('owner.json', 'r')
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if action == 'logs':
+        service, lines = cfg['service'], cfg['lines']
+        require(service in ('game', 'backup') and 0 <= lines <= 5000, 'invalid log parameters')
+        args = ['docker','compose','-f','compose.yaml','logs','--no-color','--no-log-prefix','--tail',str(lines)]
+        if cfg['follow']:
+            args.append('--follow')
+        os.execvp('docker', [*args, service])
+    if action != 'status':
+        lock = open('owner.json', 'r')
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if action in ('allowlist list','allowlist add','allowlist remove'):
+        return allowlist()
     if action == 'publish':
         if Path('paused').exists():
             return

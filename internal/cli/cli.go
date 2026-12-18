@@ -18,6 +18,8 @@ func Root() *cobra.Command {
 	var path string
 	var machine, preview, yes bool
 	root := &cobra.Command{Use: "lazyminecraft", Short: "Manage registered Java and Bedrock worlds", Args: cobra.NoArgs, SilenceUsage: true, SilenceErrors: true}
+	root.Version = buildVersion()
+	root.AddCommand(upgradeCommand(&machine))
 	flags := root.PersistentFlags()
 	flags.StringVar(&path, "config", "", "XDG TOML registry override")
 	flags.BoolVar(&machine, "json", false, "output JSON without prompts")
@@ -57,6 +59,8 @@ func Root() *cobra.Command {
 	servers := group("servers", "Manage the server registry")
 	worlds := group("world", "Inspect or import a stopped world copy")
 	cloud := group("azure", "Estimate or create dedicated infrastructure")
+	addCosts(cloud, &path, &machine, &preview)
+	addLive(root, &path, &machine, &preview, &yes)
 	backup := group("backup", "Review archive and full snapshots")
 	servers.AddCommand(&cobra.Command{Use: "list", Short: "List registered servers without connecting", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
 		c, e := config.Load(path, false)

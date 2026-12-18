@@ -21,6 +21,10 @@ import (
 )
 
 type Request struct {
+	Player, Service                       string
+	Lines                                 int
+	Follow                                bool
+	Stream                                io.Writer
 	ID, Action, WorldPath, From, Snapshot string
 }
 
@@ -68,13 +72,16 @@ func Run(ctx context.Context, c config.Config, r Request) (string, error) {
 		srcStorage = t.Storage
 	}
 	script := asset("backup/host.py")
-	raw, err := json.Marshal(map[string]any{"server": s, "id": r.ID, "action": r.Action, "vm": vm, "ssh": h.SSH, "storage": storage, "sourceStorage": srcStorage, "sourceRepo": src.Repo, "from": r.From, "snapshot": r.Snapshot, "compose": asset("compose/compose.yaml"), "backup": asset("backup/config.yml"), "script": script})
+	raw, err := json.Marshal(map[string]any{"player": r.Player, "service": r.Service, "lines": r.Lines, "follow": r.Follow, "server": s, "id": r.ID, "action": r.Action, "vm": vm, "ssh": h.SSH, "storage": storage, "sourceStorage": srcStorage, "sourceRepo": src.Repo, "from": r.From, "snapshot": r.Snapshot, "compose": asset("compose/compose.yaml"), "backup": asset("backup/config.yml"), "script": script})
 	if err != nil {
 		return "", err
 	}
 	cmd := command(ctx, h.SSH, "python3", "-I", "-c", script, base64.StdEncoding.EncodeToString(raw))
 	var out, diag bytes.Buffer
 	cmd.Stdout = &out
+	if r.Stream != nil {
+		cmd.Stdout = r.Stream
+	}
 	cmd.Stderr = &diag
 	if r.WorldPath != "" {
 		in, err := cmd.StdinPipe()

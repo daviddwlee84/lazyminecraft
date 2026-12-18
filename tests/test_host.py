@@ -27,6 +27,31 @@ class AdapterTests(unittest.TestCase):
         host.world = Path('data/worlds/demo')
         host.bedrock = True
 
+    def test_allowlist(self):
+        Path('data').mkdir()
+        file = Path('data/allowlist.json')
+        file.write_text('[{"name":"First"}]')
+        with patch.object(host, 'cfg', {'player':'First'}, create=True), patch.object(host, 'action', 'allowlist remove', create=True), patch.object(host, 'compose') as docker:
+            self.assertRaisesRegex(ValueError, 'last player', host.allowlist)
+            host.cfg['player'] = 'name"\nstop'
+            self.assertRaisesRegex(ValueError, 'invalid', host.allowlist)
+            docker.assert_not_called()
+            host.action = 'allowlist add'
+            host.cfg['player'] = 'New Player'
+            def send(*args):
+                if args[0] == 'ps':
+                    return 'running'
+                if 'stat' in args:
+                    return '1000:1000'
+                self.assertIn('1000:1000', args)
+                self.assertEqual(args[-1], 'allowlist add "New Player"')
+                file.write_text('[{"name":"First"},{"name":"New Player"}]')
+            docker.side_effect = send
+            with patch.object(host.time, 'sleep'), patch('builtins.print'):
+                host.allowlist()
+                host.allowlist()
+            self.assertEqual(docker.call_count, 3)
+
     def test_probe(self):
         for value in ['online=2 max=10', 'Players 2/10']:
             with patch.object(host, 'compose', return_value=value):
