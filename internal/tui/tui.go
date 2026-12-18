@@ -44,6 +44,8 @@ const (
 	preview
 	review
 	help
+	typing
+	confirmPlayer
 )
 
 type request struct {
@@ -61,6 +63,7 @@ type record struct {
 	failed                      bool
 }
 type model struct {
+	panels
 	ctx                        context.Context
 	act                        Action
 	servers, rows              []Server
@@ -75,15 +78,17 @@ type model struct {
 	cancel                     context.CancelFunc
 }
 
-func Run(ctx context.Context, servers []Server, action Action) error {
+func Run(ctx context.Context, servers []Server, action Action, load Panel) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	_, err := tea.NewProgram(newModel(ctx, servers, action), tea.WithContext(ctx)).Run()
+	m := newModel(ctx, servers, action)
+	m.load = load
+	_, err := tea.NewProgram(m, tea.WithContext(ctx)).Run()
 	return err
 }
 
 func newModel(ctx context.Context, servers []Server, action Action) *model {
-	m := &model{ctx: ctx, servers: servers, rows: servers, act: action, width: 80, height: 24, mouse: true, color: os.Getenv("NO_COLOR") == "", records: map[string]record{}}
+	m := &model{panels: panels{cache: make(map[panelKey]observation)}, ctx: ctx, servers: servers, rows: servers, act: action, width: 80, height: 24, mouse: true, color: os.Getenv("NO_COLOR") == "", records: map[string]record{}}
 	return m
 }
 func (m *model) Init() tea.Cmd { return m.refresh() }
@@ -103,6 +108,9 @@ func (m *model) clearRequest() {
 func (m *model) refresh() tea.Cmd {
 	if len(m.rows) == 0 || m.pending.write {
 		return nil
+	}
+	if m.page != overview {
+		return m.fetchPanel("", "")
 	}
 	return m.begin(commands[0], false)
 }
@@ -198,7 +206,12 @@ func (m *model) navigate(delta int) tea.Cmd {
 	switch {
 	case m.mode == menu:
 		m.option = max(0, min(len(commands)-1, m.option+delta))
-	case m.mode == review || m.mode == help || (m.mode == browse && m.detail):
+	case m.mode == browse && m.detail && m.page == allowlist && m.cache[m.key()].problem == "":
+		m.movePlayer(delta)
+	case m.mode == browse && m.detail && m.page == logs:
+		m.paused = true
+		m.offset = max(0, min(m.maxScroll(), m.offset+delta))
+	case m.mode == confirmPlayer || m.mode == review || m.mode == help || (m.mode == browse && m.detail):
 		m.offset = max(0, min(m.maxScroll(), m.offset+delta))
 	case len(m.rows) > 0:
 		next := max(0, min(len(m.rows)-1, m.index+delta))
@@ -212,6 +225,7 @@ func (m *model) navigate(delta int) tea.Cmd {
 	return nil
 }
 func (m *model) choose() tea.Cmd {
+	m.page = overview
 	c := commands[m.option]
 	m.mode, m.detail, m.offset = browse, true, 0
 	if c.mutates {
@@ -230,6 +244,12 @@ func (m *model) keyPress(k tea.KeyPressMsg) tea.Cmd {
 		}
 		m.clearRequest()
 		return tea.Quit
+	}
+	if m.pending.write && m.page == allowlist {
+		return nil
+	}
+	if m.mode == typing || m.mode == confirmPlayer {
+		return m.editPanel(s, k.Text)
 	}
 	if m.mode == filter {
 		switch s {
@@ -269,7 +289,14 @@ func (m *model) keyPress(k tea.KeyPressMsg) tea.Cmd {
 			m.refilter("", m.selected().ID)
 			return m.refresh()
 		}
+		prior := m.mode
 		m.mode, m.offset, m.plan = browse, 0, ""
+		if prior == browse && m.page != overview {
+			return m.open(overview)
+		}
+		if m.page == logs || m.page == players {
+			return m.refresh()
+		}
 		return nil
 	}
 	if m.height < 8 || m.width < 28 {
@@ -280,6 +307,11 @@ func (m *model) keyPress(k tea.KeyPressMsg) tea.Cmd {
 	}
 	if m.mode == preview {
 		return nil
+	}
+	if m.mode == browse && !m.pending.write {
+		if cmd, ok := m.panelKeyPress(s); ok {
+			return cmd
+		}
 	}
 	if key.Matches(k, up) {
 		return m.navigate(-1)
@@ -341,20 +373,42 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = x.Width, x.Height
 		m.offset = min(m.offset, m.maxScroll())
+	case panelReply:
+		return m, m.acceptPanel(x)
+	case tick:
+		if m.pending.seq == x.seq && m.mode == browse && x.key == m.key() && !m.paused {
+			return m, m.refresh()
+		}
 	case reply:
 		return m, m.complete(x)
 	case tea.PasteMsg:
+		if m.mode == typing {
+			return m, m.editPanel("", x.Content)
+		}
 		if m.mode == filter {
 			m.edit(clean(x.Content))
 		}
 	case tea.KeyPressMsg:
 		return m, m.keyPress(x)
 	case tea.MouseClickMsg:
+		if m.pending.write && m.page == allowlist {
+			break
+		}
+		if m.mouse && x.Button == tea.MouseLeft && x.Y == 0 && m.mode == browse {
+			return m, m.clickTab(x.X)
+		}
 		if !m.mouse || x.Button != tea.MouseLeft || x.Y < 2 || x.Y >= 2+m.bodyHeight() {
 			break
 		}
 		if m.mode == browse {
 			m.detail = x.X >= m.listWidth()
+			if m.detail && m.page == allowlist {
+				row := m.offset + x.Y - 4
+				obs := m.cache[m.key()]
+				if row >= 0 && row < len(obs.Names) {
+					m.movePlayer(row - obs.index)
+				}
+			}
 			if !m.detail {
 				row := m.first() + x.Y - 2
 				if row < len(m.rows) {
@@ -368,7 +422,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case tea.MouseWheelMsg:
-		if !m.mouse || m.mode == preview {
+		if m.pending.write && m.page == allowlist {
+			break
+		}
+		if !m.mouse || m.mode == preview || m.mode == typing {
 			break
 		}
 		if m.mode == browse {

@@ -52,6 +52,13 @@ class AdapterTests(unittest.TestCase):
                 host.allowlist()
             self.assertEqual(docker.call_count, 3)
 
+    def test_roster(self):
+        self.assertEqual(host.parse_roster('[INFO] There are 2/10 players online:\nChris, New Player')['names'], ['Chris','New Player'])
+        self.assertEqual(host.parse_roster('There are 1 of a max of 20 players online: Alex')['names'], ['Alex'])
+        self.assertEqual(host.parse_roster('There are 0/10 players online:\n[INFO] unrelated')['names'], [])
+        self.assertIsNone(host.parse_roster('There are 2/10 players online: Alex')['names'])
+        self.assertIsNone(host.parse_roster('Server started'))
+
     def test_probe(self):
         for value in ['online=2 max=10', 'Players 2/10']:
             with patch.object(host, 'compose', return_value=value):

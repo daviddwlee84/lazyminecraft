@@ -33,7 +33,7 @@ lazyminecraft start demo --yes
 
 For Java Fabric use `--fabric` (no automatic mod installation). For Bedrock use e.g. `--edition bedrock --version 1.26.71.1`. See [world import](docs/import.md) for stopped server copies, Java saves, iPad folders, `.mcworld`, split ZIP and GitHub Release assets. Import and restore perform a private boot and stop; use `start` to allow connections after reviewing the copy. Do not change the deployment identity in place; choose a new ID and empty directory for a different version or world.
 
-Bare `lazyminecraft` opens the TUI in a terminal: arrows or `j/k` select, `/` filters, Enter opens actions, `?` shows bindings. The dashboard covers status, deploy, start, stop, snapshots and Azure estimates. Registration, import, restore, migration and billable provisioning are explicit CLI commands. Mutations require a review in the TUI or `--yes` in the CLI. `--dry-run` previews the target without running remote checks; it is not proof of reachability. `--json` keeps diagnostics off stdout. After an interruption, recheck the host; cancellation is not rollback.
+Bare `lazyminecraft` opens the TUI in a terminal: arrows or `j/k` select, `/` filters, Enter opens actions, `?` shows bindings. Use `1`–`5`, `[` / `]` or click a tab to switch views. The dashboard covers status, deploy, start, stop, snapshots and Azure estimates. Registration, import, restore, migration and billable provisioning are explicit CLI commands. Mutations require a review in the TUI or `--yes` in the CLI. `--dry-run` previews the target without running remote checks; it is not proof of reachability. `--json` keeps diagnostics off stdout. After an interruption, recheck the host; cancellation is not rollback.
 
 Configuration precedence: `--config PATH`, `LAZYMINECRAFT_CONFIG`, `$XDG_CONFIG_HOME/lazyminecraft/config.toml` (default `~/.config/lazyminecraft/config.toml`). Operation markers live in `$XDG_STATE_HOME/lazyminecraft` (default `~/.local/state/lazyminecraft`). Use absolute paths without spaces. Do not put secrets in TOML. Each server needs an isolated directory, repository and Compose project ID. All IDs on a given Docker host must be unique, even across registries.
 
@@ -58,9 +58,24 @@ lazyminecraft stop family --yes
 
 `stop` on Azure requires a fresh full snapshot receipt and checks `PowerState/deallocated`. A failed step can leave the VM **billable**. No idle shutdown, automatic deletion or external wake proxy. A deallocated VM cannot serve SSH queries; use restic with independent storage access for offline recovery.
 
+## Dashboard tabs (main, after v0.1.0)
+
+Use `go install github.com/daviddwlee84/lazyminecraft/cmd/lazyminecraft@main` for these views. The v0.1.0 archives contain the earlier dashboard and live CLI commands, not the new tabs.
+
+| View | Controls |
+| --- | --- |
+| 1 Overview | Enter opens server actions. Tab switches between servers and details. |
+| 2 Logs | Follow the latest 120 lines, refreshed every 4 seconds. Space pauses/resumes. `b` switches game and backup logs. Use CLI `logs -f` for a continuous stream. |
+| 3 Players | Online count and available names from Bedrock console or Java RCON, refreshed every 20 seconds while visible. Not the allowlist. |
+| 4 Allowlist | Bedrock: `a` enters a Gamertag; arrows or `j/k` select and `d` proposes removal. Review the target, then `y` applies or Esc cancels. |
+| 5 Cost | Azure subscription forecast, cached for five minutes. `b` sets a temporary monthly limit in the displayed currency; blank clears. This does not create an Azure budget. |
+
+`r` refreshes the current view. Failed reads retain the previous data as stale. Tabs only refresh while open. No server upgrade or restart is required.
+
 ## Live administration
 
 ```sh
+lazyminecraft players family                  # main, after v0.1.0
 lazyminecraft logs family -n 40
 lazyminecraft logs family -f                 # Ctrl+C stops the reader, not the game
 lazyminecraft logs family --service backup

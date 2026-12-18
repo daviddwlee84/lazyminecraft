@@ -259,6 +259,43 @@ def read_allowlist():
     return names
 
 
+def console(command):
+    uid = compose('exec', '-T', 'game', 'stat', '-c', '%u:%g', '/data')
+    require(re.fullmatch(r'[0-9]+:[0-9]+', uid), 'cannot resolve server user')
+    compose('exec', '-T', '--user', uid, 'game', 'send-command', command)
+
+
+def parse_roster(text):
+    text = re.sub(r'\x1b\[[0-9;]*m|§.', '', text)
+    matches = list(re.finditer(r'There are (\d+)(?:/| of a max of | of a max | of | out of )(\d+) players online:[ \t]*(?:\r?\n)?([^\r\n]*)', text, re.I))
+    if not matches:
+        return None
+    count, capacity, line = matches[-1].groups()
+    line = re.sub(r'^\[[^\]]*INFO\]\s*', '', line)
+    names = [name.strip() for name in line.split(',') if name.strip()] if int(count) else []
+    if len(names) != int(count) or any(not re.fullmatch(r'[\w #.-]{1,64}', n) for n in names):
+        names = None
+    return {'online': int(count), 'capacity': int(capacity), 'names': names}
+
+
+def roster():
+    if bedrock:
+        # Restrict the response window to this query, not historical joins.
+        since = f'{time.time():.6f}'
+        console('list')
+        result = None
+        for _ in range(6):
+            time.sleep(0.25)
+            result = parse_roster(compose('logs', '--no-log-prefix', '--no-color', '--since', since, '--tail', '60', 'game'))
+            if result and result['names'] is not None:
+                break
+    else:
+        result = parse_roster(compose('exec', '-T', 'game', 'rcon-cli', 'list'))
+    if not result:
+        result = {'online': players(), 'capacity': None, 'names': None}
+    print(json.dumps(result))
+
+
 def allowlist():
     require(bedrock, 'live allowlist requires Bedrock')
     names = read_allowlist()
@@ -271,9 +308,7 @@ def allowlist():
             require(add or len(names) > 1, 'cannot remove the last player')
             require(compose('ps', '-q', 'game'), 'start the server before editing the live allowlist')
             verb = 'add' if add else 'remove'
-            uid = compose('exec', '-T', 'game', 'stat', '-c', '%u:%g', '/data')
-            require(re.fullmatch(r'[0-9]+:[0-9]+', uid), 'cannot resolve server user')
-            compose('exec', '-T', '--user', uid, 'game', 'send-command', f'allowlist {verb} "{match or name}"')
+            console(f'allowlist {verb} "{match or name}"')
             for _ in range(40):
                 time.sleep(0.25)
                 try:
@@ -319,6 +354,8 @@ def main():
         if cfg['follow']:
             args.append('--follow')
         os.execvp('docker', [*args, service])
+    if action == 'players':
+        return roster()
     if action != 'status':
         lock = open('owner.json', 'r')
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

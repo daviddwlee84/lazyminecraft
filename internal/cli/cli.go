@@ -49,7 +49,7 @@ func Root() *cobra.Command {
 			rows = append(rows, tui.Server{ID: id, Edition: s.Edition, World: s.World, Target: o.Target(id), Backup: s.Repo})
 		}
 		sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
-		return tui.Run(cmd.Context(), rows, o.Run)
+		return tui.Run(cmd.Context(), rows, o.Run, o.Panel)
 	}
 	group := func(name, short string) *cobra.Command {
 		cmd := &cobra.Command{Use: name, Short: short}

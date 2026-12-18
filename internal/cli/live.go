@@ -3,7 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
+	"github.com/daviddwlee84/lazyminecraft/internal/ops"
 	"strings"
 
 	"github.com/daviddwlee84/lazyminecraft/internal/config"
@@ -63,7 +63,7 @@ func addLive(root *cobra.Command, path *string, machine, preview, yes *bool) {
 			r := host.Request{ID: args[0], Action: "allowlist " + verb}
 			if verb != "list" {
 				r.Player = args[1]
-				if !regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_ ]{0,31}$`).MatchString(r.Player) || r.Player != strings.TrimSpace(r.Player) {
+				if !ops.ValidPlayer(r.Player) {
 					return fmt.Errorf("invalid Gamertag")
 				}
 				if !*yes && !*preview {
@@ -73,14 +73,11 @@ func addLive(root *cobra.Command, path *string, machine, preview, yes *bool) {
 			if *preview {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"server": r.ID, "action": r.Action, "player": r.Player, "preview": true})
 			}
-			out, e := host.Run(cmd.Context(), c, r)
+			data, e := ops.New(c).Panel(cmd.Context(), r.ID, r.Action, r.Player)
 			if e != nil {
 				return e
 			}
-			var names []string
-			if e = json.Unmarshal([]byte(out), &names); e != nil {
-				return e
-			}
+			names := data.Names
 			if *machine {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(names)
 			}
@@ -88,5 +85,26 @@ func addLive(root *cobra.Command, path *string, machine, preview, yes *bool) {
 			return nil
 		}})
 	}
-	root.AddCommand(logs, list)
+	players := &cobra.Command{Use: "players ID", Short: "List online players, not the allowlist", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		c, e := config.Load(*path, false)
+		if e != nil {
+			return e
+		}
+		if _, ok := c.Servers[args[0]]; !ok {
+			return fmt.Errorf("unknown server %q", args[0])
+		}
+		if *preview {
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"server": args[0], "preview": true})
+		}
+		r, e := ops.New(c).Players(cmd.Context(), args[0])
+		if e != nil {
+			return e
+		}
+		if *machine {
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(r)
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), r)
+		return nil
+	}}
+	root.AddCommand(logs, list, players)
 }

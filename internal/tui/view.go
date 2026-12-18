@@ -48,6 +48,13 @@ Home / End, PgUp / PgDn    Jump
 /    Filter by server, target or edition
 Esc    Back / clear filter
 
+Tabs
+1–5 or [ ]    Select view
+Logs: Space pause/resume · b game/backup
+Players: online roster every 20s
+Allowlist: a add · d remove · y confirm
+Cost: b estimate headroom · r refresh
+
 Operations
 Enter    Choose an action
 r    Refresh selected server
@@ -70,6 +77,9 @@ q    Quit when no write is pending`
 	}
 	if m.mode == review {
 		return info + "\n\n" + m.plan
+	}
+	if m.page != overview {
+		return m.panelText()
 	}
 	rec := m.records[s.ID]
 	if rec.output != "" {
@@ -94,11 +104,26 @@ func (m *model) pane(isList bool, width int) string {
 	}
 	focused := isList == (!m.detail && (m.mode == browse || m.mode == filter)) || width == m.width
 	style := muted
-	title := "Details"
+	title := tabs[m.page] + " · " + m.selected().ID
+	if !isList && m.mode == browse && m.page == logs {
+		source := "game"
+		if m.backup {
+			source = "backup"
+		}
+		state := "follow"
+		if m.paused {
+			state = "paused"
+		}
+		title = "Logs · " + source + " · " + state + " · " + m.selected().ID
+	}
 	if isList {
 		title = fmt.Sprintf("Servers %d", len(m.rows))
 	} else {
 		switch m.mode {
+		case typing:
+			title = "Input"
+		case confirmPlayer:
+			title = "Review player access"
 		case menu:
 			title = "Actions · " + m.selected().ID
 		case help:
@@ -150,9 +175,11 @@ func (m *model) pane(isList bool, width int) string {
 			} else {
 				label = "  " + label
 			}
+		} else if m.mode == browse && m.page == allowlist && strings.HasPrefix(label, "> ") {
+			label = m.paint(selected, fit(label, width-4))
 		} else if i+start == 0 {
 			label = m.paint(accent, label)
-		} else if m.mode == browse && i+start == 5 && m.records[m.selected().ID].failed {
+		} else if m.mode == browse && m.page == overview && i+start == 5 && m.records[m.selected().ID].failed {
 			label = m.paint(failure, label)
 		}
 		rows = append(rows, edge+" "+fit(label, width-4)+" "+edge)
@@ -162,6 +189,13 @@ func (m *model) pane(isList bool, width int) string {
 }
 func (m *model) footer() string {
 	switch m.mode {
+	case typing:
+		return "Enter submit   Ctrl+U clear   Esc cancel"
+	case confirmPlayer:
+		if m.offset < m.maxScroll() {
+			return "↓ scroll to review   Esc cancel"
+		}
+		return "y confirm change   Esc cancel"
 	case help:
 		return "↑↓/jk scroll   Esc back"
 	case preview:
@@ -177,10 +211,27 @@ func (m *model) footer() string {
 		return "↑↓/jk select   Enter choose   Esc back"
 	}
 	if m.pending.write {
+		if m.page == allowlist {
+			return "Applying change · Ctrl+C interrupts waiting, not rollback"
+		}
 		return "Ctrl+C interrupt (not rollback)   Tab focus"
 	}
 	if len(m.rows) == 0 {
 		return "? help   Esc clear   q quit"
+	}
+	switch m.page {
+	case logs:
+		return "Space pause/resume  b game/backup  ↑↓ scroll  r refresh  ? help  q quit"
+	case players:
+		return "r refresh  Tab pane  [ ] tabs  ? help  q quit"
+	case allowlist:
+		if len(m.cache[m.key()].Names) > 0 {
+			return "a add   d remove   ↑↓ select   r refresh   ? help   q quit"
+		}
+	case cost:
+		if m.cache[m.key()].Cost != nil {
+			return "b monthly limit   r refresh   [ ] tabs   ? help   q quit"
+		}
 	}
 	if m.width < 72 {
 		return "Enter actions  Tab pane  ? help  q quit"
@@ -200,9 +251,9 @@ func (m *model) View() tea.View {
 	} else if w < m.width {
 		panes = lip.JoinHorizontal(lip.Top, panes, m.pane(false, m.width-w))
 	}
-	head := " lazyminecraft   /   " + m.selected().ID
+	head := m.tabBar()
 	if m.query != "" {
-		head += "   filter: " + m.query
+		head = " Filter: " + m.query
 	}
 	if m.mode == filter {
 		head = " / " + m.query + "│"
@@ -220,6 +271,14 @@ func (m *model) View() tea.View {
 			note = "Mouse off · m: enable"
 		}
 	}
+	if m.mode == browse && m.page != overview {
+		o := m.cache[m.key()]
+		if o.problem != "" {
+			note = "! " + o.problem
+		} else if m.note == "" && !o.at.IsZero() {
+			note = "Updated " + o.at.Format("15:04:05") + "  ·  m mouse  ·  c copy"
+		}
+	}
 	if m.pending.name != "" {
 		note = m.pending.id + " · " + m.pending.name + " …"
 		if m.pending.preview {
@@ -227,11 +286,11 @@ func (m *model) View() tea.View {
 		}
 	}
 	footerStyle := accent
-	if m.mode == review {
+	if m.mode == review || m.mode == confirmPlayer {
 		footerStyle = warning
 		note = "Review changes for " + m.selected().ID
 	}
-	v := tea.NewView(m.paint(accent, fit(head, m.width)) + "\n" + panes + "\n" + m.paint(muted, fit(" "+note, m.width)) + "\n" + m.paint(footerStyle, fit(" "+m.footer(), m.width)))
+	v := tea.NewView(fit(head, m.width) + "\n" + panes + "\n" + m.paint(muted, fit(" "+note, m.width)) + "\n" + m.paint(footerStyle, fit(" "+m.footer(), m.width)))
 	v.AltScreen = true
 	if m.mouse {
 		v.MouseMode = tea.MouseModeCellMotion
