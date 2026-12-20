@@ -6,7 +6,7 @@ A terminal console and scriptable CLI for small, on-demand Java and Bedrock serv
 
 ## Build or update
 
-On Linux or macOS with Go 1.26.5+, run `go install github.com/daviddwlee84/lazyminecraft/cmd/lazyminecraft@v0.1.0` for the first release, or use `@latest` for the latest tagged version. Alternatively, download the matching Linux or macOS archive from [Releases](https://github.com/daviddwlee84/lazyminecraft/releases), verify it against `SHA256SUMS`, extract it and put the executable on PATH. Run `lazyminecraft --version` to confirm. `lazyminecraft upgrade --check` checks the latest release via `gh`. Upgrades are manual: repeat your original installation method and check `command -v lazyminecraft` to avoid shadowed binaries. The CLI cannot infer ownership of a copied binary and will not overwrite it. For a repeatable build, check out a reviewed commit and run `go install ./cmd/lazyminecraft`. Updating the CLI does not upgrade a game or restart a server. Review template changes before deploying again.
+On Linux or macOS with Go 1.26.5+, run `go install github.com/daviddwlee84/lazyminecraft/cmd/lazyminecraft@v0.1.1` for this release, or use `@latest` for the latest tagged version. Alternatively, download the matching Linux or macOS archive from [Releases](https://github.com/daviddwlee84/lazyminecraft/releases), verify it against `SHA256SUMS`, extract it and put the executable on PATH. Run `lazyminecraft --version` to confirm. `lazyminecraft upgrade --check` checks the latest release via `gh`. Upgrades are manual: repeat your original installation method and check `command -v lazyminecraft` to avoid shadowed binaries. The CLI cannot infer ownership of a copied binary and will not overwrite it. For a repeatable build, check out a reviewed commit and run `go install ./cmd/lazyminecraft`. Updating the CLI does not upgrade a game or restart a server. Review template changes before deploying again.
 
 The **host** needs Linux, Python 3.12+, Docker Engine with Compose v2+, a user systemd session with lingering enabled, and [restic](https://restic.readthedocs.io/) 0.18.1+ on the regular system PATH. Use an account with Docker access, not an untrusted shared host. The Azure template provisions these dependencies. For SSH, configure a native OpenSSH alias, verify its host key, and test `ssh -oBatchMode=yes ALIAS true`. The CLI does not discover or probe unregistered hosts.
 
@@ -58,9 +58,9 @@ lazyminecraft stop family --yes
 
 `stop` on Azure requires a fresh full snapshot receipt and checks `PowerState/deallocated`. A failed step can leave the VM **billable**. No idle shutdown, automatic deletion or external wake proxy. A deallocated VM cannot serve SSH queries; use restic with independent storage access for offline recovery.
 
-## Dashboard tabs (main, after v0.1.0)
+## Dashboard tabs
 
-Use `go install github.com/daviddwlee84/lazyminecraft/cmd/lazyminecraft@main` for these views. The v0.1.0 archives contain the earlier dashboard and live CLI commands, not the new tabs.
+These views are available in v0.1.1 and later.
 
 | View | Controls |
 | --- | --- |
@@ -72,10 +72,24 @@ Use `go install github.com/daviddwlee84/lazyminecraft/cmd/lazyminecraft@main` fo
 
 `r` refreshes the current view. Failed reads retain the previous data as stale. Tabs only refresh while open. No server upgrade or restart is required.
 
+## Share a game address
+
+```sh
+lazyminecraft info family          # preview only, also supports --json
+lazyminecraft yank family          # copy the game invitation
+lazyminecraft yank family -e       # only host:port
+```
+
+In the dashboard, **y** copies an invitation for the selected server and **Y** copies only its endpoint. The existing **c** copies the current view, which may contain private details. Share only the invitation with players. This does not grant access or edit the allowlist.
+
+The invitation uses the configured edition/version and game port. Azure uses the managed public IP resource's DNS name, falling back to IPv4. For SSH, set `share_address = "play.example.org"` on the server table or use its `public_ip`; management aliases are never guessed. `share_address` overrides discovery without changing host settings. A loopback address works only on the same machine. The CLI uses `pbcopy`, `wl-copy` or `xclip`, with OSC 52 for supported terminals. Use `info` if the terminal blocks clipboard access.
+
+Logs highlight timestamps, severity, joins, departures and completed backups. CLI `logs --color auto|always|never` uses plain text in pipes by default. `NO_COLOR` disables automatic coloring. JSON and copied logs exclude terminal color codes.
+
 ## Live administration
 
 ```sh
-lazyminecraft players family                  # main, after v0.1.0
+lazyminecraft players family                  # v0.1.1 and later
 lazyminecraft logs family -n 40
 lazyminecraft logs family -f                 # Ctrl+C stops the reader, not the game
 lazyminecraft logs family --service backup

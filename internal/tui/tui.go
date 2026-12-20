@@ -63,6 +63,7 @@ type record struct {
 	failed                      bool
 }
 type model struct {
+	sharing
 	panels
 	ctx                        context.Context
 	act                        Action
@@ -78,11 +79,12 @@ type model struct {
 	cancel                     context.CancelFunc
 }
 
-func Run(ctx context.Context, servers []Server, action Action, load Panel) error {
+func Run(ctx context.Context, servers []Server, action Action, load Panel, invite Invite) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	m := newModel(ctx, servers, action)
 	m.load = load
+	m.invite = invite
 	_, err := tea.NewProgram(m, tea.WithContext(ctx)).Run()
 	return err
 }
@@ -356,6 +358,10 @@ func (m *model) keyPress(k tea.KeyPressMsg) tea.Cmd {
 			m.detail = true
 		case "r":
 			return m.refresh()
+		case "y", "Y":
+			if !m.pending.write {
+				return m.yank(s == "Y")
+			}
 		case "c":
 			return tea.SetClipboard(m.contents())
 		case "/":
@@ -370,6 +376,12 @@ func (m *model) keyPress(k tea.KeyPressMsg) tea.Cmd {
 }
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
+	case invitationReady:
+		return m, m.copyInvitation(x)
+	case copied:
+		if x.seq == m.yankSeq && m.selected().ID == x.id {
+			m.note = x.note
+		}
 	case tea.WindowSizeMsg:
 		m.width, m.height = x.Width, x.Height
 		m.offset = min(m.offset, m.maxScroll())

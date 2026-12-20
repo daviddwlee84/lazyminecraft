@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	lip "charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/daviddwlee84/lazyminecraft/internal/logview"
 )
 
 var (
@@ -58,7 +59,8 @@ Cost: b estimate headroom · r refresh
 Operations
 Enter    Choose an action
 r    Refresh selected server
-c    Copy details via OSC 52
+y / Y    Yank game invitation / host:port
+c    Copy current view (may contain private details)
 m    Toggle mouse / terminal selection
 y    Confirm after reviewing the plan
 Ctrl+C    Interrupt (not rollback)
@@ -95,7 +97,15 @@ q    Quit when no write is pending`
 }
 func (m *model) lines() []string {
 	width := max(1, m.width-m.listWidth()-4)
-	return strings.Split(ansi.Hardwrap(clean(m.contents()), width, true), "\n")
+	content := clean(m.contents())
+	if m.color && m.page == logs && m.mode == browse {
+		rows := strings.Split(content, "\n")
+		for i := 2; i < len(rows); i++ {
+			rows[i] = logview.Line(rows[i], true)
+		}
+		content = strings.Join(rows, "\n")
+	}
+	return strings.Split(ansi.Hardwrap(content, width, true), "\n")
 }
 func (m *model) maxScroll() int { return max(0, len(m.lines())-m.bodyHeight()) }
 func (m *model) pane(isList bool, width int) string {
@@ -262,7 +272,7 @@ func (m *model) View() tea.View {
 	if note == "" {
 		note = "m: toggle mouse"
 		if m.mode == browse {
-			note += "  ·  c: copy details"
+			note = "y invite · Y host:port · c view · m mouse"
 		}
 		if m.mode == filter {
 			note = "Type to search"
@@ -276,7 +286,7 @@ func (m *model) View() tea.View {
 		if o.problem != "" {
 			note = "! " + o.problem
 		} else if m.note == "" && !o.at.IsZero() {
-			note = "Updated " + o.at.Format("15:04:05") + "  ·  m mouse  ·  c copy"
+			note = "Updated " + o.at.Format("15:04:05") + " · y invite · Y host:port · c view"
 		}
 	}
 	if m.pending.name != "" {

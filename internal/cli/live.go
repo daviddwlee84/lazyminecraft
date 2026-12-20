@@ -3,7 +3,10 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/daviddwlee84/lazyminecraft/internal/logview"
 	"github.com/daviddwlee84/lazyminecraft/internal/ops"
+	"golang.org/x/term"
+	"os"
 	"strings"
 
 	"github.com/daviddwlee84/lazyminecraft/internal/config"
@@ -14,8 +17,11 @@ import (
 func addLive(root *cobra.Command, path *string, machine, preview, yes *bool) {
 	var lines int
 	var follow bool
-	var service string
+	var service, color string
 	logs := &cobra.Command{Use: "logs ID", Short: "Read or follow game or backup logs", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		if color != "auto" && color != "always" && color != "never" {
+			return fmt.Errorf("--color must be auto, always or never")
+		}
 		if lines < 0 || lines > 5000 || (service != "game" && service != "backup") || follow && *machine {
 			return fmt.Errorf("use 0..5000 lines, service game or backup; --follow requires plain output")
 		}
@@ -30,18 +36,25 @@ func addLive(root *cobra.Command, path *string, machine, preview, yes *bool) {
 			return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"server": args[0], "service": service, "lines": lines, "follow": follow, "preview": true})
 		}
 		r := host.Request{ID: args[0], Action: "logs", Service: service, Lines: lines, Follow: follow}
+		tty := cmd.OutOrStdout() == os.Stdout && term.IsTerminal(int(os.Stdout.Fd()))
+		writer := logview.Writer{Out: cmd.OutOrStdout(), Color: color == "always" || (color == "auto" && tty && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb")}
 		if !*machine {
-			r.Stream = cmd.OutOrStdout()
+			r.Stream = &writer
 		}
 		out, e := host.Run(cmd.Context(), c, r)
 		if e != nil {
 			return e
 		}
 		if *machine {
-			return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]string{"logs": out})
+			rows := strings.Split(out, "\n")
+			for i, line := range rows {
+				rows[i] = logview.Line(line, false)
+			}
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]string{"logs": strings.Join(rows, "\n")})
 		}
-		return nil
+		return writer.Flush()
 	}}
+	logs.Flags().StringVar(&color, "color", "auto", "log colors: auto, always, never")
 	logs.Flags().IntVarP(&lines, "tail", "n", 80, "number of recent lines")
 	logs.Flags().BoolVarP(&follow, "follow", "f", false, "stream until interrupted")
 	logs.Flags().StringVar(&service, "service", "game", "game or backup")
