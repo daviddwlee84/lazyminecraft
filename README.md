@@ -6,7 +6,7 @@ A terminal console and scriptable CLI for small, on-demand Java and Bedrock serv
 
 ## Build or update
 
-On Linux or macOS with Go 1.26.5+, run `go install github.com/daviddwlee84/lazyminecraft/cmd/lazyminecraft@v0.1.1` for this release, or use `@latest` for the latest tagged version. Alternatively, download the matching Linux or macOS archive from [Releases](https://github.com/daviddwlee84/lazyminecraft/releases), verify it against `SHA256SUMS`, extract it and put the executable on PATH. Run `lazyminecraft --version` to confirm. `lazyminecraft upgrade --check` checks the latest release via `gh`. Upgrades are manual: repeat your original installation method and check `command -v lazyminecraft` to avoid shadowed binaries. The CLI cannot infer ownership of a copied binary and will not overwrite it. For a repeatable build, check out a reviewed commit and run `go install ./cmd/lazyminecraft`. Updating the CLI does not upgrade a game or restart a server. Review template changes before deploying again.
+On Linux or macOS with Go 1.26.5+, run `go install github.com/daviddwlee84/lazyminecraft/cmd/lazyminecraft@v0.1.2` for this release, or use `@latest` for the latest tagged version. Alternatively, download the matching Linux or macOS archive from [Releases](https://github.com/daviddwlee84/lazyminecraft/releases), verify it against `SHA256SUMS`, extract it and put the executable on PATH. Run `lazyminecraft --version` to confirm. `lazyminecraft upgrade --check` checks the latest release via `gh`. Upgrades are manual: repeat your original installation method and check `command -v lazyminecraft` to avoid shadowed binaries. The CLI cannot infer ownership of a copied binary and will not overwrite it. For a repeatable build, check out a reviewed commit and run `go install ./cmd/lazyminecraft`. Updating the CLI does not upgrade a game or restart a server. Review template changes before deploying again.
 
 The **host** needs Linux, Python 3.12+, Docker Engine with Compose v2+, a user systemd session with lingering enabled, and [restic](https://restic.readthedocs.io/) 0.18.1+ on the regular system PATH. Use an account with Docker access, not an untrusted shared host. The Azure template provisions these dependencies. For SSH, configure a native OpenSSH alias, verify its host key, and test `ssh -oBatchMode=yes ALIAS true`. The CLI does not discover or probe unregistered hosts.
 
@@ -33,7 +33,7 @@ lazyminecraft start demo --yes
 
 For Java Fabric use `--fabric` (no automatic mod installation). For Bedrock use e.g. `--edition bedrock --version 1.26.71.1`. See [world import](docs/import.md) for stopped server copies, Java saves, iPad folders, `.mcworld`, split ZIP and GitHub Release assets. Import and restore perform a private boot and stop; use `start` to allow connections after reviewing the copy. Do not change the deployment identity in place; choose a new ID and empty directory for a different version or world.
 
-Bare `lazyminecraft` opens the TUI in a terminal: arrows or `j/k` select, `/` filters, Enter opens actions, `?` shows bindings. Use `1`–`5`, `[` / `]` or click a tab to switch views. The dashboard covers status, deploy, start, stop, snapshots and Azure estimates. Registration, import, restore, migration and billable provisioning are explicit CLI commands. Mutations require a review in the TUI or `--yes` in the CLI. `--dry-run` previews the target without running remote checks; it is not proof of reachability. `--json` keeps diagnostics off stdout. After an interruption, recheck the host; cancellation is not rollback.
+Bare `lazyminecraft` opens the TUI in a terminal: arrows or `j/k` select, `/` filters, Enter opens actions, `?` shows bindings. Use `1`–`6`, `[` / `]` or click a tab to switch views. The dashboard covers status, deploy, start, stop, snapshots and Azure estimates. Registration, import, restore, migration and billable provisioning are explicit CLI commands. Mutations require a review in the TUI or `--yes` in the CLI. `--dry-run` previews the target without running remote checks; it is not proof of reachability. `--json` keeps diagnostics off stdout. After an interruption, recheck the host; cancellation is not rollback.
 
 Configuration precedence: `--config PATH`, `LAZYMINECRAFT_CONFIG`, `$XDG_CONFIG_HOME/lazyminecraft/config.toml` (default `~/.config/lazyminecraft/config.toml`). Operation markers live in `$XDG_STATE_HOME/lazyminecraft` (default `~/.local/state/lazyminecraft`). Use absolute paths without spaces. Do not put secrets in TOML. Each server needs an isolated directory, repository and Compose project ID. All IDs on a given Docker host must be unique, even across registries.
 
@@ -60,7 +60,7 @@ lazyminecraft stop family --yes
 
 ## Dashboard tabs
 
-These views are available in v0.1.1 and later.
+The first five tabs are available since v0.1.1. Settings and the administration shortcuts require v0.1.2 or later.
 
 | View | Controls |
 | --- | --- |
@@ -69,8 +69,26 @@ These views are available in v0.1.1 and later.
 | 3 Players | Online count and available names from Bedrock console or Java RCON, refreshed every 20 seconds while visible. Not the allowlist. |
 | 4 Allowlist | Bedrock: `a` enters a Gamertag; arrows or `j/k` select and `d` proposes removal. Review the target, then `y` applies or Esc cancels. |
 | 5 Cost | Azure subscription forecast, cached for five minutes. `b` sets a temporary monthly limit in the displayed currency; blank clears. This does not create an Azure budget. |
+| 6 Settings | View supported on-disk properties. Press `e` and enter one assignment, e.g. `difficulty=normal`. |
 
 `r` refreshes the current view. Failed reads retain the previous data as stale. Tabs only refresh while open. No server upgrade or restart is required.
+
+## Server administration
+
+Use `--dry-run` first. Replace it with `--yes` to apply. In the dashboard enter the request, press Enter, review the exact server and action, and press `y` to submit or Esc to cancel.
+
+- **Players** (`3`): `o` grants operator status and `O` revokes it. Enter one player name, not a selector. Have the player connected first. Operator status is independent of the allowlist and does not enable cheats, give SSH access or expose every dedicated-server setting in the client.
+- **Logs** (`2`, game source): `:` opens a single-line game console, not a shell. Java uses RCON; Bedrock shows recent log lines which may include unrelated activity. A successful send is not proof of effect. Review output before retrying. Server commands can affect the entire world. Do not enter secrets. Use the managed stop and backup commands for lifecycle operations.
+- **Settings** (`6`): `e` accepts one `key=value` from the displayed subset of `server.properties`. The file is backed up privately on the host and atomically replaced; the game is **not** restarted. Preserve the indicated backup and verify effective settings after the next planned restart. The file is not a live view: a server may rewrite it, and existing worlds, player data and container startup overrides can take precedence. Changing the default gamemode does not necessarily change current players. Enabling cheats or creative mode in Bedrock can permanently disable achievements for a world. Test on a copy first.
+
+```sh
+lazyminecraft op family "Player Name" --dry-run
+lazyminecraft deop family "Player Name" --dry-run
+lazyminecraft command family 'list' --yes
+lazyminecraft command family 'say Hello' --dry-run
+lazyminecraft config show family
+lazyminecraft config set family difficulty=normal --dry-run
+```
 
 ## Share a game address
 

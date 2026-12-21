@@ -56,7 +56,7 @@ type PanelData struct {
 	Cost  *azure.CostReport
 }
 
-// Panel reuses the CLI's host operations. Only explicit add/remove requests write.
+// Panel reuses the CLI's host operations. Administrative writes require explicit confirmation by the caller.
 func (o Service) Panel(ctx context.Context, id, op, arg string) (PanelData, error) {
 	s, ok := o.Config.Servers[id]
 	if !ok {
@@ -65,6 +65,9 @@ func (o Service) Panel(ctx context.Context, id, op, arg string) (PanelData, erro
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	switch op {
+	case "config show", "config set", "command", "op", "deop":
+		text, err := o.Admin(ctx, id, op, arg, false)
+		return PanelData{Text: text}, err
 	case "players":
 		r, e := o.Players(ctx, id)
 		return PanelData{Text: r.String()}, e

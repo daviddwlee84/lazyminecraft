@@ -46,6 +46,7 @@ const (
 	help
 	typing
 	confirmPlayer
+	adminResult
 )
 
 type request struct {
@@ -213,7 +214,7 @@ func (m *model) navigate(delta int) tea.Cmd {
 	case m.mode == browse && m.detail && m.page == logs:
 		m.paused = true
 		m.offset = max(0, min(m.maxScroll(), m.offset+delta))
-	case m.mode == confirmPlayer || m.mode == review || m.mode == help || (m.mode == browse && m.detail):
+	case m.mode == adminResult || m.mode == confirmPlayer || m.mode == review || m.mode == help || (m.mode == browse && m.detail):
 		m.offset = max(0, min(m.maxScroll(), m.offset+delta))
 	case len(m.rows) > 0:
 		next := max(0, min(len(m.rows)-1, m.index+delta))
@@ -247,8 +248,12 @@ func (m *model) keyPress(k tea.KeyPressMsg) tea.Cmd {
 		m.clearRequest()
 		return tea.Quit
 	}
-	if m.pending.write && m.page == allowlist {
+	if m.pending.write && m.page != overview {
 		return nil
+	}
+	if m.mode == adminResult && (s == "esc" || s == "q" || s == "enter") {
+		m.mode, m.offset, m.plan = browse, 0, ""
+		return m.refresh()
 	}
 	if m.mode == typing || m.mode == confirmPlayer {
 		return m.editPanel(s, k.Text)
@@ -403,7 +408,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m, m.keyPress(x)
 	case tea.MouseClickMsg:
-		if m.pending.write && m.page == allowlist {
+		if m.pending.write && m.page != overview {
 			break
 		}
 		if m.mouse && x.Button == tea.MouseLeft && x.Y == 0 && m.mode == browse {
@@ -434,7 +439,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case tea.MouseWheelMsg:
-		if m.pending.write && m.page == allowlist {
+		if m.pending.write && m.page != overview {
 			break
 		}
 		if !m.mouse || m.mode == preview || m.mode == typing {

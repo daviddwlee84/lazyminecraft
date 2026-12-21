@@ -50,11 +50,12 @@ Home / End, PgUp / PgDn    Jump
 Esc    Back / clear filter
 
 Tabs
-1–5 or [ ]    Select view
-Logs: Space pause/resume · b game/backup
-Players: online roster every 20s
+1–6 or [ ]    Select view
+Logs: Space pause/resume · b game/backup · : command
+Players: online roster every 20s · o grant / O revoke operator
 Allowlist: a add · d remove · y confirm
 Cost: b estimate headroom · r refresh
+Settings: e edit one key=value · restart separately
 
 Operations
 Enter    Choose an action
@@ -98,6 +99,9 @@ q    Quit when no write is pending`
 func (m *model) lines() []string {
 	width := max(1, m.width-m.listWidth()-4)
 	content := clean(m.contents())
+	if m.mode == adminResult || m.mode == confirmPlayer {
+		return strings.Split(ansi.Wrap(content, width, ""), "\n")
+	}
 	if m.color && m.page == logs && m.mode == browse {
 		rows := strings.Split(content, "\n")
 		for i := 2; i < len(rows); i++ {
@@ -133,7 +137,9 @@ func (m *model) pane(isList bool, width int) string {
 		case typing:
 			title = "Input"
 		case confirmPlayer:
-			title = "Review player access"
+			title = "Review: " + m.verb
+		case adminResult:
+			title = "Result: " + m.verb
 		case menu:
 			title = "Actions · " + m.selected().ID
 		case help:
@@ -206,6 +212,8 @@ func (m *model) footer() string {
 			return "↓ scroll to review   Esc cancel"
 		}
 		return "y confirm change   Esc cancel"
+	case adminResult:
+		return "↑↓ scroll   Enter/Esc back"
 	case help:
 		return "↑↓/jk scroll   Esc back"
 	case preview:
@@ -221,7 +229,7 @@ func (m *model) footer() string {
 		return "↑↓/jk select   Enter choose   Esc back"
 	}
 	if m.pending.write {
-		if m.page == allowlist {
+		if m.page != overview {
 			return "Applying change · Ctrl+C interrupts waiting, not rollback"
 		}
 		return "Ctrl+C interrupt (not rollback)   Tab focus"
@@ -231,9 +239,14 @@ func (m *model) footer() string {
 	}
 	switch m.page {
 	case logs:
-		return "Space pause/resume  b game/backup  ↑↓ scroll  r refresh  ? help  q quit"
+		if !m.backup {
+			return ": command  Space pause/resume  b backup  ↑↓ scroll  r refresh  ? help"
+		}
+		return "Space pause/resume  b game logs  ↑↓ scroll  r refresh  ? help  q quit"
 	case players:
-		return "r refresh  Tab pane  [ ] tabs  ? help  q quit"
+		return "o grant operator  O revoke  r refresh  Tab pane  ? help  q quit"
+	case settings:
+		return "e edit key=value  r refresh  Tab pane  ? help  q quit"
 	case allowlist:
 		if len(m.cache[m.key()].Names) > 0 {
 			return "a add   d remove   ↑↓ select   r refresh   ? help   q quit"

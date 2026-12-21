@@ -21,6 +21,7 @@ import (
 )
 
 type Request struct {
+	Admin                                 string
 	Player, Service                       string
 	Lines                                 int
 	Follow                                bool
@@ -72,7 +73,7 @@ func Run(ctx context.Context, c config.Config, r Request) (string, error) {
 		srcStorage = t.Storage
 	}
 	script := asset("backup/host.py")
-	raw, err := json.Marshal(map[string]any{"player": r.Player, "service": r.Service, "lines": r.Lines, "follow": r.Follow, "server": s, "id": r.ID, "action": r.Action, "vm": vm, "ssh": h.SSH, "storage": storage, "sourceStorage": srcStorage, "sourceRepo": src.Repo, "from": r.From, "snapshot": r.Snapshot, "compose": asset("compose/compose.yaml"), "backup": asset("backup/config.yml"), "script": script})
+	raw, err := json.Marshal(map[string]any{"admin": r.Admin, "player": r.Player, "service": r.Service, "lines": r.Lines, "follow": r.Follow, "server": s, "id": r.ID, "action": r.Action, "vm": vm, "ssh": h.SSH, "storage": storage, "sourceStorage": srcStorage, "sourceRepo": src.Repo, "from": r.From, "snapshot": r.Snapshot, "compose": asset("compose/compose.yaml"), "backup": asset("backup/config.yml"), "script": script})
 	if err != nil {
 		return "", err
 	}

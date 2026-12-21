@@ -61,6 +61,7 @@ func Root() *cobra.Command {
 	cloud := group("azure", "Estimate or create dedicated infrastructure")
 	addCosts(cloud, &path, &machine, &preview)
 	addShare(root, &path, &machine, &preview)
+	addAdmin(root, &path, &machine, &preview, &yes)
 	addLive(root, &path, &machine, &preview, &yes)
 	backup := group("backup", "Review archive and full snapshots")
 	servers.AddCommand(&cobra.Command{Use: "list", Short: "List registered servers without connecting", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {

@@ -21,9 +21,10 @@ const (
 	players
 	allowlist
 	cost
+	settings
 )
 
-var tabs = []string{"Overview", "Logs", "Players", "Allowlist", "Cost"}
+var tabs = []string{"Overview", "Logs", "Players", "Allowlist", "Cost", "Settings"}
 
 type panelKey struct {
 	id     string
@@ -82,6 +83,8 @@ func (m *model) fetchPanel(verb, arg string) tea.Cmd {
 			if k.backup {
 				arg = "backup"
 			}
+		case settings:
+			verb = "config show"
 		case players:
 			verb = "players"
 		case allowlist:
@@ -107,6 +110,17 @@ func (m *model) acceptPanel(r panelReply) tea.Cmd {
 		return nil
 	}
 	m.clearRequest()
+	if r.write && r.key.page != allowlist {
+		m.mode = adminResult
+		m.offset = 0
+		m.note = ""
+		m.input = ""
+		m.plan = clean(r.data.Text)
+		if r.err != nil {
+			m.plan = "! Could not confirm result; check server state before retrying.\n" + clean(r.err.Error())
+		}
+		return nil
+	}
 	old := m.cache[r.key]
 	old.problem = ""
 	if r.err != nil {
@@ -182,10 +196,21 @@ func (m *model) panelText() string {
 	if !o.at.IsZero() {
 		header += " · " + o.at.Format("15:04:05")
 	}
+	if m.mode == adminResult {
+		return header + "\n\n" + m.plan
+	}
+	if m.mode == typing && m.verb == "command" {
+		tail := strings.Split(o.Text, "\n")
+		tail = tail[max(0, len(tail)-6):]
+		return header + "\n" + strings.Join(tail, "\n") + "\n\nServer console · one command\n: " + m.input + "│"
+	}
 	if m.mode == typing {
 		return header + "\n\n" + m.verb + "\n> " + m.input + "│"
 	}
 	if m.mode == confirmPlayer {
+		if m.page != allowlist {
+			return fmt.Sprintf("%s · %s · %s\nWorld: %s\n\n%s", k.id, m.selected().Edition, m.verb, m.selected().World, m.plan)
+		}
 		return fmt.Sprintf("Review change · %s\n\nServer   %s\nWorld    %s\nPlayer   %s\nAction   %s\n\n%s", m.selected().Edition, k.id, m.selected().World, m.input, m.verb, m.selected().Target)
 	}
 	if o.problem != "" {
@@ -202,6 +227,8 @@ func (m *model) panelText() string {
 	}
 	body := o.Text
 	switch m.page {
+	case settings:
+		body = "server.properties · disk, not live\n" + body + "\n\ne  Edit key=value (requires restart)"
 	case cost:
 		if o.Cost != nil {
 			r := *o.Cost
@@ -230,9 +257,12 @@ func (m *model) panelText() string {
 }
 func (m *model) editPanel(key, text string) tea.Cmd {
 	if key == "esc" {
+		m.input, m.plan = "", ""
 		m.mode, m.note, m.offset = browse, "", 0
 		if m.page == allowlist {
 			m.showPlayer()
+		} else if m.page == logs || m.page == players || m.page == settings {
+			return m.refresh()
 		}
 		return nil
 	}
@@ -274,16 +304,29 @@ func (m *model) editPanel(key, text string) tea.Cmd {
 			m.mode, m.note, m.offset = browse, "", 0
 			return nil
 		}
-		if !ops.ValidPlayer(m.input) {
+		if m.page != allowlist {
+			line, note, err := ops.AdminPlan(m.selected().Edition, m.verb, m.input)
+			if err != nil {
+				m.note = err.Error()
+				return nil
+			}
+			m.plan = line + "\n\n" + note
+		} else if !ops.ValidPlayer(m.input) {
 			m.note = "Enter a valid Gamertag"
 			return nil
 		}
 		m.mode, m.offset, m.note = confirmPlayer, 0, ""
 		return nil
 	default:
-		if len(m.input)+len(text) <= 64 && !strings.ContainsAny(text, "\n\r\x1b\t") {
-			m.input += text
+		limit := 64
+		if m.verb == "command" {
+			limit = 1024
 		}
+		if len(m.input)+len(text) > limit || strings.ContainsAny(text, "\n\r\x1b\t") {
+			m.note = "Rejected multiline or oversized input"
+			return nil
+		}
+		m.input += text
 	}
 	m.offset = m.maxScroll()
 	return nil
@@ -292,7 +335,7 @@ func (m *model) panelKeyPress(s string) (tea.Cmd, bool) {
 	if m.pending.write {
 		return nil, true
 	}
-	if len(s) == 1 && s[0] >= '1' && s[0] <= '5' {
+	if len(s) == 1 && s[0] >= '1' && s[0] <= '6' {
 		return m.open(int(s[0] - '1')), true
 	}
 	if s == "[" || s == "]" {
@@ -306,6 +349,18 @@ func (m *model) panelKeyPress(s string) (tea.Cmd, bool) {
 		return nil, false
 	}
 	o := m.cache[m.key()]
+	if (m.page == logs && s == ":" && !m.backup) || (m.page == players && (s == "o" || s == "O")) || (m.page == settings && s == "e") {
+		m.clearRequest()
+		m.detail = true
+		m.mode = typing
+		m.offset = 0
+		m.input = ""
+		m.note = ""
+		m.plan = ""
+		m.verb = map[string]string{":": "command", "o": "op", "O": "deop", "e": "config set"}[s]
+		m.offset = m.maxScroll()
+		return nil, true
+	}
 	switch m.page {
 	case logs:
 		if s == "b" {
@@ -349,10 +404,10 @@ func (m *model) panelKeyPress(s string) (tea.Cmd, bool) {
 }
 func (m *model) tabLabel(i int) string {
 	label := tabs[i]
-	if m.width < 58 {
-		label = []string{"Home", "Log", "Who", "List", "Cost"}[i]
+	if m.width < 66 {
+		label = []string{"Home", "Log", "Who", "List", "Cost", "Set"}[i]
 	}
-	if m.width < 41 {
+	if m.width < 48 {
 		label = label[:1]
 	}
 	v := fmt.Sprintf(" %d %s ", i+1, label)
@@ -370,7 +425,7 @@ func (m *model) tabBar() string {
 		}
 		b.WriteString(label)
 	}
-	if m.width >= 80 {
+	if m.width >= 84 {
 		b.WriteString(m.paint(muted, "   lazyminecraft"))
 	}
 	return fit(b.String(), m.width)

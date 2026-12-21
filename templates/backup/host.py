@@ -322,6 +322,57 @@ def allowlist():
     print(json.dumps(names))
 
 
+def properties(change=None):
+    path = Path('data/server.properties')
+    require(path.resolve() == path.absolute() and path.is_file(), 'expected a regular server.properties')
+    allowed = {'gamemode', 'force-gamemode', 'difficulty', 'view-distance', 'max-players', 'player-idle-timeout'}
+    allowed.update({'tick-distance', 'allow-cheats'} if bedrock else {'simulation-distance'})
+    raw = path.read_bytes()
+    rows = raw.splitlines(keepends=True)
+    selected = {}
+    for i, line in enumerate(rows):
+        name, sep, val = line.partition(b'=')
+        field = name.strip().decode('ascii', errors='replace')
+        if sep and field in allowed:
+            require(field not in selected, f'duplicate property: {field}')
+            selected[field] = (i, val.strip().decode('ascii', errors='replace'))
+    if change is None:
+        for field, (_, val) in sorted(selected.items()):
+            print(f'{field}={val}')
+        return
+    field, sep, val = change.partition('=')
+    require(sep and field in selected and re.fullmatch('[a-z0-9]+', val), 'unknown or missing property')
+    i, before = selected[field]
+    if before == val:
+        print(f'{field} already set on disk; live setting not checked')
+        return
+    require(path.stat().st_uid == os.getuid(), 'unexpected server.properties owner')
+    eol = b'\r\n' if rows[i].endswith(b'\r\n') else b'\n'
+    rows[i] = change.encode('ascii') + eol
+    with tempfile.NamedTemporaryFile(dir='.', prefix='server.properties.bak-', delete=False) as backup:
+        backup.write(raw)
+    with tempfile.TemporaryDirectory(dir='data') as folder:
+        new = Path(folder) / 'server.properties'
+        new.write_bytes(b''.join(rows))
+        require(path.read_bytes() == raw, 'server.properties changed during edit; retry')
+        new.replace(path)
+    print(f'{field}: {before} -> {val}. Restart required. Original: {backup.name}')
+
+
+def game_command(line):
+    require(line and not any(c in line for c in '\r\n\x00') and len(line.encode()) <= 1024, 'expected one command')
+    require(compose('ps', '-q', 'game'), 'game is not running')
+    if not bedrock:
+        answer = compose('exec', '-T', 'game', 'rcon-cli', line)
+        print(answer or 'Sent to Java RCON; no output returned.')
+        return
+    since = f'{time.time():.6f}'
+    console(line)
+    print('Sent to Bedrock. Recent game logs (not proof of success):')
+    time.sleep(0.5)
+    print(compose('logs', '--no-log-prefix', '--no-color', '--since', since, '--tail', '16', 'game') or 'No response yet; check logs.')
+
+
 def main():
     managed_disk()
     os.environ.update(RESTIC_PASSWORD_FILE=s['PasswordFile'], RESTIC_REPOSITORY=s['Repo'])
@@ -359,6 +410,13 @@ def main():
     if action != 'status':
         lock = open('owner.json', 'r')
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if action == 'config show':
+        return properties()
+    if action in ('config set', 'command'):
+        require(not Path('retired').exists(), 'source is retired')
+        if action == 'config set':
+            return properties(cfg['admin'])
+        return game_command(cfg['admin'])
     if action in ('allowlist list','allowlist add','allowlist remove'):
         return allowlist()
     if action == 'publish':

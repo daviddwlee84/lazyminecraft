@@ -59,6 +59,32 @@ class AdapterTests(unittest.TestCase):
         self.assertIsNone(host.parse_roster('There are 2/10 players online: Alex')['names'])
         self.assertIsNone(host.parse_roster('Server started'))
 
+    def test_config_edit(self):
+        Path('data').mkdir()
+        path = Path('data/server.properties')
+        original = b'# comments\r\nrcon.password=private\r\ndifficulty=easy\r\n'
+        path.write_bytes(original)
+        with patch('builtins.print') as output:
+            host.properties()
+            output.assert_called_once_with('difficulty=easy')
+            self.assertRaises(ValueError, host.properties, 'rcon.password=test')
+            host.properties('difficulty=hard')
+        self.assertEqual(path.read_bytes(), original.replace(b'easy', b'hard'))
+        backup, = Path('.').glob('server.properties.bak-*')
+        self.assertEqual(backup.read_bytes(), original)
+        self.assertEqual(backup.stat().st_mode & 0o077, 0)
+        path.write_bytes(original + b'difficulty=normal\n')
+        self.assertRaises(ValueError, host.properties, 'difficulty=easy')
+
+    def test_command(self):
+        with patch.object(host, 'compose', return_value='ok') as docker, patch.object(host, 'console') as console, patch.object(host.time, 'sleep'), patch('builtins.print'):
+            self.assertRaises(ValueError, host.game_command, 'list\nstop')
+            host.game_command('list')
+            console.assert_called_once_with('list')
+            host.bedrock = False
+            host.game_command('say hello')
+            docker.assert_called_with('exec', '-T', 'game', 'rcon-cli', 'say hello')
+
     def test_probe(self):
         for value in ['online=2 max=10', 'Players 2/10']:
             with patch.object(host, 'compose', return_value=value):
