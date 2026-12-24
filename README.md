@@ -33,7 +33,7 @@ lazyminecraft start demo --yes
 
 For Java Fabric use `--fabric` (no automatic mod installation). For Bedrock use e.g. `--edition bedrock --version 1.26.71.1`. See [world import](docs/import.md) for stopped server copies, Java saves, iPad folders, `.mcworld`, split ZIP and GitHub Release assets. Import and restore perform a private boot and stop; use `start` to allow connections after reviewing the copy. Do not change the deployment identity in place; choose a new ID and empty directory for a different version or world.
 
-Bare `lazyminecraft` opens the TUI in a terminal: arrows or `j/k` select, `/` filters, Enter opens actions, `?` shows bindings. Use `1`–`6`, `[` / `]` or click a tab to switch views. The dashboard covers status, deploy, start, stop, snapshots and Azure estimates. Registration, import, restore, migration and billable provisioning are explicit CLI commands. Mutations require a review in the TUI or `--yes` in the CLI. `--dry-run` previews the target without running remote checks; it is not proof of reachability. `--json` keeps diagnostics off stdout. After an interruption, recheck the host; cancellation is not rollback.
+Bare `lazyminecraft` opens the TUI in a terminal: arrows or `j/k` select, `/` filters, Enter opens actions, `?` shows bindings. Use `1`–`7`, `[` / `]` or click a tab to switch views. The dashboard covers status, deploy, start, stop, snapshots and Azure estimates. Registration, import, restore, migration and billable provisioning are explicit CLI commands. Mutations require a review in the TUI or `--yes` in the CLI. `--dry-run` previews the target without running remote checks; it is not proof of reachability. `--json` keeps diagnostics off stdout. After an interruption, recheck the host; cancellation is not rollback.
 
 Configuration precedence: `--config PATH`, `LAZYMINECRAFT_CONFIG`, `$XDG_CONFIG_HOME/lazyminecraft/config.toml` (default `~/.config/lazyminecraft/config.toml`). Operation markers live in `$XDG_STATE_HOME/lazyminecraft` (default `~/.local/state/lazyminecraft`). Use absolute paths without spaces. Do not put secrets in TOML. Each server needs an isolated directory, repository and Compose project ID. All IDs on a given Docker host must be unique, even across registries.
 
@@ -70,6 +70,7 @@ The first five tabs are available since v0.1.1. Settings and the administration 
 | 4 Allowlist | Bedrock: `a` enters a Gamertag; arrows or `j/k` select and `d` proposes removal. Review the target, then `y` applies or Esc cancels. |
 | 5 Cost | Azure subscription forecast, cached for five minutes. `b` sets a temporary monthly limit in the displayed currency; blank clears. This does not create an Azure budget. |
 | 6 Settings | View supported on-disk properties. Press `e` and enter one assignment, e.g. `difficulty=normal`. |
+| 7 Backups (development) | `s` changes source; select by arrow keys, then `i` inspect, `v` verify, `d` download, `u` publish or `R` restore. |
 
 `r` refreshes the current view. Failed reads retain the previous data as stale. Tabs only refresh while open. No server upgrade or restart is required.
 
@@ -123,6 +124,46 @@ Log access uses Docker locally or your verified SSH alias; no logging endpoint i
 [Cost reporting](docs/costs.md) is read-only. Your optional `--limit` is a scenario in the subscription's billing currency, not a spending cap, remaining credit or shutdown policy.
 
 ## Backup and recovery
+
+### Backup Manager (local development build, not v0.1.2)
+
+Run `lazyminecraft-dev` and press **7**. `s` / `S` cycles sources, `j`/`k` or arrows select a row, `r` refreshes. The row identity survives refresh. `Enter` / `i` inspects, `v` verifies, `b` triggers a server archive, `d` downloads the selected archive, `u` publishes a local archive and `R` restores to a different registered server. Check the review screen and press `y` to apply or Esc to cancel. No scheduled uploads to GitHub. The CLI uses the same services:
+
+```sh
+lazyminecraft-dev backup catalog family --source server
+lazyminecraft-dev backup catalog family --source restic --json
+lazyminecraft-dev backup catalog family --source local
+lazyminecraft-dev backup create family --yes
+# Use the exact REF from the corresponding catalog (not a row number).
+lazyminecraft-dev backup inspect family --source local --ref world.20261009-090000.mcworld
+lazyminecraft-dev backup verify family --source restic --ref "$SNAPSHOT_ID"
+lazyminecraft-dev backup download family --source restic --ref "$SNAPSHOT_ID" -o ./exports
+lazyminecraft-dev backup restore family --source server --ref "$REF" --to rehearsal --dry-run
+```
+
+- **Server**: readable Bedrockifier archives on the managed host. **Restic**: the server's configured backend (e.g. Azure Blob), accessed via the managed host, not via Azure account keys on your laptop. Both require a reachable host. The old `backup list` still emits restic snapshot metadata. A dash means archive size unknown, not zero.
+- **Local**: `~/Downloads/lazyminecraft/ID` and its immediate subdirectories. Files are matched by configured world and edition (`WORLD.YYYYMMDD-HHMMSS.mcworld` or `.zip`). Matching `SHA256SUMS` entries are checked when present. Without a prior digest, CRC and layout verification cannot establish provenance.
+- **GitHub**: only matching archives in an explicit private GitHub repository, using authenticated `gh`. Set `LAZYMINECRAFT_RELEASE_REPO=OWNER/REPO` for this process, or `release_repo = "OWNER/REPO"` under `[servers.family]` in a **development-only** config. Older builds reject unknown config keys. The server setting wins. Nothing defaults to the source repo. Uploaded files are **unencrypted** and visible to all readers of that repository. A new non-latest tag is derived from the archive name, with `SHA256SUMS`; duplicate tags, missing visibility and public repos are rejected. Uploads must be smaller than 2 GiB. Downloads require GitHub SHA-256 metadata.
+
+```sh
+export LAZYMINECRAFT_RELEASE_REPO=OWNER/REPO
+lazyminecraft-dev backup catalog family --source github
+lazyminecraft-dev backup upload family --ref "$LOCAL_REF" --dry-run
+# For upload and restore replace --dry-run with --yes only after review.
+```
+
+Inspection and verification of remote archives may transfer the entire file to temporary storage. Archive restore imports the world only. A full snapshot restores managed settings and potentially executable mods; trust the source and ensure the target can read the source repository using the right credentials. Full verification stages a verified restore on the host, so reserve disk space. Full snapshots are not client downloads. Restore requires an unused target directory, attempts a private test boot, then stops. It does not switch players or delete the source.
+
+### World downloads
+
+```sh
+lazyminecraft-dev backup download family
+lazyminecraft-dev backup download family --fresh --output-dir ~/Downloads --json
+```
+
+Fetch the latest game archive from a reachable registered host, or request a new save-coordinated Bedrockifier backup with `--fresh` while the game and backup containers are running. This does not stop the server. The default destination is `~/Downloads/lazyminecraft/ID/`. A fresh request waits for a new archive, never silently returns the old one. Verify the reported SHA-256 before sharing; the CLI checks size, SHA-256, ZIP CRC and world layout before publishing a private local file without overwriting an existing path. Use a new directory if the name already exists. Filesystems must support hard links. `--dry-run` neither connects nor creates files.
+
+These are unencrypted `.mcworld` or Java `.zip` world copies, not full restic snapshots. They can contain player data. No automatic upload or publication occurs. For an offline host, use the independent restic recovery workflow below.
 
 - [Bedrockifier](https://github.com/Kaiede/Bedrockifier) coordinates live game saves every hour. A systemd user timer checks for a completed archive every five minutes and sends it with selected side files to encrypted restic storage. It retains the latest two local archives after successful publication. Check `systemctl --user status lmc-ID.timer`, `journalctl --user -u lmc-ID.service` and `lazyminecraft status ID`. A local repository beside the world tests recovery but does **not** protect against host failure. Use an independent mount or Blob.
 - `stop` requires zero observed players and a normal game exit. It backs up the stopped world, a manifest, level checksum, settings without console secrets, and selected allowlist, moderation, pack and mod files. This is a managed game snapshot, **not** a VM image. Arbitrary plugin data outside these paths is not included. Keep your registry and recovery password separately. Trust the source: full restore can include executable mods. Never edit live world files.

@@ -22,16 +22,19 @@ const (
 	allowlist
 	cost
 	settings
+	backups
 )
 
-var tabs = []string{"Overview", "Logs", "Players", "Allowlist", "Cost", "Settings"}
+var tabs = []string{"Overview", "Logs", "Players", "Allowlist", "Cost", "Settings", "Backups"}
 
 type panelKey struct {
+	source int
 	id     string
 	page   int
 	backup bool
 }
 type observation struct {
+	entries []ops.Backup
 	ops.PanelData
 	at      time.Time
 	problem string
@@ -56,7 +59,13 @@ type panels struct {
 	input, verb    string
 }
 
-func (m *model) key() panelKey { return panelKey{m.selected().ID, m.page, m.page == logs && m.backup} }
+func (m *model) key() panelKey {
+	k := panelKey{id: m.selected().ID, page: m.page, backup: m.page == logs && m.backup}
+	if k.page == backups {
+		k.source = m.source
+	}
+	return k
+}
 func (m *model) open(page int) tea.Cmd {
 	if m.pending.write || len(m.rows) == 0 || m.mode != browse {
 		return nil
@@ -199,6 +208,22 @@ func (m *model) panelText() string {
 	if m.mode == adminResult {
 		return header + "\n\n" + m.plan
 	}
+	if m.page == backups && m.mode == typing {
+		var choices []string
+		for _, server := range m.servers {
+			if server.ID != k.id && server.Edition == m.selected().Edition {
+				choices = append(choices, server.ID)
+			}
+		}
+		hint := "Register another compatible server first."
+		if len(choices) > 0 {
+			hint = "Registered: " + strings.Join(choices, ", ")
+		}
+		return "Restore to a different server ID\n" + hint + "\nSource: " + k.id + "\n" + m.operation.Ref + "\n\nDestination ID > " + m.input + "│"
+	}
+	if m.page == backups && m.mode == browse {
+		return m.backupText()
+	}
 	if m.mode == typing && m.verb == "command" {
 		tail := strings.Split(o.Text, "\n")
 		tail = tail[max(0, len(tail)-6):]
@@ -269,6 +294,9 @@ func (m *model) editPanel(key, text string) tea.Cmd {
 	if m.mode == confirmPlayer {
 		if key == "y" && m.offset >= m.maxScroll() {
 			m.mode, m.offset = browse, 0
+			if m.page == backups {
+				return m.loadBackups(m.operation)
+			}
 			return m.fetchPanel(m.verb, m.input)
 		}
 		if key == "down" || key == "j" {
@@ -288,6 +316,11 @@ func (m *model) editPanel(key, text string) tea.Cmd {
 			m.input = string(r[:len(r)-1])
 		}
 	case "enter":
+		if m.page == backups {
+			m.operation.To = m.input
+			m.reviewBackup()
+			return nil
+		}
 		if m.page == cost {
 			k := m.key()
 			o := m.cache[k]
@@ -335,7 +368,7 @@ func (m *model) panelKeyPress(s string) (tea.Cmd, bool) {
 	if m.pending.write {
 		return nil, true
 	}
-	if len(s) == 1 && s[0] >= '1' && s[0] <= '6' {
+	if len(s) == 1 && s[0] >= '1' && s[0] <= '7' {
 		return m.open(int(s[0] - '1')), true
 	}
 	if s == "[" || s == "]" {
@@ -347,6 +380,9 @@ func (m *model) panelKeyPress(s string) (tea.Cmd, bool) {
 	}
 	if m.page == overview || len(m.rows) == 0 {
 		return nil, false
+	}
+	if m.page == backups {
+		return m.backupKeys(s)
 	}
 	o := m.cache[m.key()]
 	if (m.page == logs && s == ":" && !m.backup) || (m.page == players && (s == "o" || s == "O")) || (m.page == settings && s == "e") {
@@ -404,10 +440,16 @@ func (m *model) panelKeyPress(s string) (tea.Cmd, bool) {
 }
 func (m *model) tabLabel(i int) string {
 	label := tabs[i]
-	if m.width < 66 {
-		label = []string{"Home", "Log", "Who", "List", "Cost", "Set"}[i]
+	if m.width < 74 {
+		label = []string{"Home", "Log", "Who", "List", "Cost", "Set", "Back"}[i]
 	}
-	if m.width < 48 {
+	if m.width < 35 {
+		if i == m.page {
+			return fmt.Sprintf("[%d]", i+1)
+		}
+		return fmt.Sprintf(" %d ", i+1)
+	}
+	if m.width < 54 {
 		label = label[:1]
 	}
 	v := fmt.Sprintf(" %d %s ", i+1, label)
@@ -425,7 +467,7 @@ func (m *model) tabBar() string {
 		}
 		b.WriteString(label)
 	}
-	if m.width >= 84 {
+	if m.width >= 92 {
 		b.WriteString(m.paint(muted, "   lazyminecraft"))
 	}
 	return fit(b.String(), m.width)

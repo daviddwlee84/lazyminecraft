@@ -220,7 +220,7 @@ def publish():
     print(snap)
 
 
-def restore():
+def restore(verify_only=False):
     snap = cfg['snapshot']
     require(re.fullmatch('[0-9a-f]{64}', snap), 'full snapshot ID required')
     with tempfile.TemporaryDirectory(dir='.') as tmp:
@@ -234,6 +234,9 @@ def restore():
                 (cfg['from'], s['Edition'], s['Version'], str(world), s['Fabric'], 'full'), 'snapshot identity mismatch')
         require(valid(root / world) and not any(p.is_symlink() for p in root.rglob('*')), 'invalid restored layout')
         require(hashlib.sha256((root / world / 'level.dat').read_bytes()).hexdigest() == (root / 'level.sha256').read_text(), 'level checksum mismatch')
+        if verify_only:
+            print('Verified full snapshot, manifest, restored data and level checksum in temporary storage.')
+            return
         if (root / 'settings.properties').exists():
             (root / 'settings.properties').rename(root / 'data/server.properties')
         (root / 'data').rename('data')
@@ -373,6 +376,57 @@ def game_command(line):
     print(compose('logs', '--no-log-prefix', '--no-color', '--since', since, '--tail', '16', 'game') or 'No response yet; check logs.')
 
 
+def world_archive():
+    folder = Path('archives')
+    require(folder.is_dir() and not folder.is_symlink(), 'missing archive directory')
+    ext = '.mcworld' if bedrock else '.zip'
+    pattern = re.compile(re.escape(s['World']) + r'\.\d{8}-\d{6}' + re.escape(ext))
+
+    def files():
+        return {p for p in folder.iterdir() if pattern.fullmatch(p.name) and not p.is_symlink() and p.is_file()}
+
+    available = files()
+    if action == 'backup catalog':
+        entries = []
+        for path in available:
+            if zipfile.is_zipfile(path):
+                entries.append(dict(name=path.name, size=path.stat().st_size))
+        print(json.dumps(entries))
+        return
+    if action == 'backup named':
+        path = folder / cfg['archive']
+        require(path in available, 'archive rotated; refresh the list')
+        available = {path}
+    if action == 'backup stream':
+        path = folder / cfg['archive']
+        require(path in available, 'archive rotated; retry the download')
+        with path.open('rb') as src:
+            shutil.copyfileobj(src, sys.stdout.buffer, 1024 * 1024)
+        return
+    fresh = action == 'backup fresh'
+    if fresh:
+        require(not Path('retired').exists() and not Path('paused').exists(), 'game is stopped')
+        compose('exec', '-T', 'backup', '/opt/bedrock/bedrockifier-tool', 'trigger-backup', '--config-folder', '/config')
+    deadline = time.monotonic() + 180
+    while True:
+        choices = files() - available if fresh else available
+        if choices:
+            path = max(choices, key=lambda p: p.stat().st_mtime_ns)
+            try:
+                with zipfile.ZipFile(path) as archive:
+                    require(any(Path(n).name == 'level.dat' for n in archive.namelist()), 'not a world archive')
+                break
+            except zipfile.BadZipFile:
+                if not fresh:
+                    raise ValueError('latest archive incomplete or corrupt; retry later')
+        require(fresh, 'no local world archives; start the game and try --fresh')
+        require(time.monotonic() < deadline, 'new archive not ready; check backup logs')
+        time.sleep(1)
+    with path.open('rb') as src:
+        digest = hashlib.file_digest(src, 'sha256').hexdigest()
+    print(json.dumps(dict(name=path.name, sha256=digest, size=path.stat().st_size)))
+
+
 def main():
     managed_disk()
     os.environ.update(RESTIC_PASSWORD_FILE=s['PasswordFile'], RESTIC_REPOSITORY=s['Repo'])
@@ -387,7 +441,11 @@ def main():
         require(os.access(dest.parent, os.W_OK), 'parent directory not writable')
         restic('cat', 'config')
         return
-    if not dest.exists():
+    if cfg.get('requireNew'):
+        require(action in ('restore', 'import') and not dest.exists(), 'restore destination must not exist')
+        dest.mkdir(mode=0o700)
+        (dest / 'owner.json').write_text(json.dumps([key, s]))
+    elif not dest.exists():
         if action == 'status':
             print('Not deployed')
             return
@@ -410,6 +468,27 @@ def main():
     if action != 'status':
         lock = open('owner.json', 'r')
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if action == 'backup snapshot':
+        snap = cfg['snapshot']
+        require(re.fullmatch('[0-9a-f]{64}', snap), 'expected full snapshot ID')
+        marker = json.loads(restic('dump', snap, '/manifest.json'))
+        require((marker['server'], marker['world'], marker['edition'], marker['kind']) ==
+                (key, str(world), s['Edition'], 'archive'), 'wrong server, world or snapshot type')
+        name = cfg['archive']
+        require(Path(name).name == name and name.endswith('.mcworld' if bedrock else '.zip'), 'invalid archive name')
+        os.execvp('restic', ['restic', 'dump', snap, '/archives/' + name])
+    if action in ('backup inspect full', 'backup verify full'):
+        snap = cfg['snapshot']
+        require(re.fullmatch('[0-9a-f]{64}', snap), 'expected full snapshot ID')
+        marker = json.loads(restic('dump', snap, '/manifest.json'))
+        require(marker['server'] == key and marker['kind'] == 'full', 'wrong server or snapshot type')
+        if action == 'backup inspect full':
+            print(json.dumps({k: marker[k] for k in ['server', 'edition', 'version', 'fabric', 'world', 'kind']}))
+            return
+        cfg['from'] = key
+        return restore(verify_only=True)
+    if action in ('backup catalog', 'backup named', 'backup latest', 'backup fresh', 'backup stream'):
+        return world_archive()
     if action == 'config show':
         return properties()
     if action in ('config set', 'command'):

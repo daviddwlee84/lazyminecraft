@@ -11,6 +11,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/daviddwlee84/lazyminecraft/internal/ops"
 	"github.com/rivo/uniseg"
 )
 
@@ -24,7 +25,7 @@ type command struct {
 
 var commands = []command{
 	{"status", "Refresh status", false},
-	{"backup list", "List backups", false},
+	{"backup list", "Backup Manager", false},
 	{"azure plan", "Estimate Azure cost", false},
 	{"deploy", "Deploy server", true},
 	{"start", "Start server", true},
@@ -64,6 +65,7 @@ type record struct {
 	failed                      bool
 }
 type model struct {
+	managerState
 	sharing
 	panels
 	ctx                        context.Context
@@ -80,12 +82,13 @@ type model struct {
 	cancel                     context.CancelFunc
 }
 
-func Run(ctx context.Context, servers []Server, action Action, load Panel, invite Invite) error {
+func Run(ctx context.Context, servers []Server, action Action, load Panel, invite Invite, manager BackupManager) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	m := newModel(ctx, servers, action)
 	m.load = load
 	m.invite = invite
+	m.manager = manager
 	_, err := tea.NewProgram(m, tea.WithContext(ctx)).Run()
 	return err
 }
@@ -111,6 +114,9 @@ func (m *model) clearRequest() {
 func (m *model) refresh() tea.Cmd {
 	if len(m.rows) == 0 || m.pending.write {
 		return nil
+	}
+	if m.page == backups {
+		return m.loadBackups(ops.BackupRequest{Action: "catalog", Source: sources[m.source]})
 	}
 	if m.page != overview {
 		return m.fetchPanel("", "")
@@ -209,6 +215,8 @@ func (m *model) navigate(delta int) tea.Cmd {
 	switch {
 	case m.mode == menu:
 		m.option = max(0, min(len(commands)-1, m.option+delta))
+	case m.mode == browse && m.detail && m.page == backups && m.cache[m.key()].problem == "":
+		m.moveBackup(delta)
 	case m.mode == browse && m.detail && m.page == allowlist && m.cache[m.key()].problem == "":
 		m.movePlayer(delta)
 	case m.mode == browse && m.detail && m.page == logs:
@@ -230,6 +238,10 @@ func (m *model) navigate(delta int) tea.Cmd {
 func (m *model) choose() tea.Cmd {
 	m.page = overview
 	c := commands[m.option]
+	if c.name == "backup list" && m.manager != nil {
+		m.mode = browse
+		return m.open(backups)
+	}
 	m.mode, m.detail, m.offset = browse, true, 0
 	if c.mutates {
 		m.mode = preview
@@ -390,6 +402,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = x.Width, x.Height
 		m.offset = min(m.offset, m.maxScroll())
+	case backupReply:
+		m.acceptBackup(x)
 	case panelReply:
 		return m, m.acceptPanel(x)
 	case tick:
@@ -419,6 +433,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.mode == browse {
 			m.detail = x.X >= m.listWidth()
+			if m.detail && m.page == backups {
+				row := m.firstBackup() + x.Y - 5
+				obs := m.cache[m.key()]
+				if x.Y >= 5 && row >= 0 && row < len(obs.entries) {
+					m.moveBackup(row - obs.index)
+				}
+			}
 			if m.detail && m.page == allowlist {
 				row := m.offset + x.Y - 4
 				obs := m.cache[m.key()]

@@ -92,6 +92,27 @@ class AdapterTests(unittest.TestCase):
         with patch.object(host, 'compose', return_value='unknown'):
             self.assertRaises(ValueError, host.players)
 
+    def test_archive_catalog(self):
+        import zipfile
+        host.s['World'] = 'demo'
+        host.cfg = {'archive': 'demo.20261219-123456.mcworld'}
+        folder = Path('archives')
+        folder.mkdir()
+        archive = folder / host.cfg['archive']
+        with zipfile.ZipFile(archive, 'w') as z:
+            z.writestr('level.dat', b'level')
+            z.writestr('db/CURRENT', b'entry')
+        (folder / 'demo.20261219-123457.mcworld').write_bytes(b'partial')
+        (folder / 'demo.20261219-123458.mcworld').symlink_to(archive.name)
+        with patch.object(host, 'action', 'backup catalog', create=True), patch('builtins.print') as output:
+            host.world_archive()
+            self.assertEqual(host.json.loads(output.call_args.args[0]), [{'name':archive.name,'size':archive.stat().st_size}])
+            host.action = 'backup named'
+            host.world_archive()
+            self.assertEqual(host.json.loads(output.call_args.args[0])['name'], archive.name)
+            host.cfg['archive'] = '../other.mcworld'
+            self.assertRaises(ValueError, host.world_archive)
+
     def test_truncated_world(self):
         data = io.BytesIO()
         with tarfile.open(mode='w', fileobj=data) as archive:
@@ -117,6 +138,8 @@ class AdapterTests(unittest.TestCase):
             host.cfg = {'snapshot':snap, 'from':'wrong'}
             self.assertRaisesRegex(ValueError, 'identity', host.restore)
             host.cfg['from'] = host.key
+            host.restore(verify_only=True)
+            self.assertFalse(Path('data').exists())
             host.restore()
             self.assertEqual((host.world / 'db/entry').read_bytes(), b'payload')
             host.restic('check')
