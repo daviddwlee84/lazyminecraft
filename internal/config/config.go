@@ -19,6 +19,7 @@ type Host struct {
 }
 type Server struct {
 	// Local presentation only: never send it to the managed host or change its identity.
+	ReleaseRepo  string `toml:"release_repo,omitempty" json:"-"`
 	ShareAddress string `toml:"share_address,omitempty" json:"-"`
 	Host         string `toml:"host"`
 	Dir          string `toml:"dir"`

@@ -50,12 +50,14 @@ Home / End, PgUp / PgDn    Jump
 Esc    Back / clear filter
 
 Tabs
-1–6 or [ ]    Select view
+1–7 or [ ]    Select view
 Logs: Space pause/resume · b game/backup · : command
 Players: online roster every 20s · o grant / O revoke operator
 Allowlist: a add · d remove · y confirm
 Cost: b estimate headroom · r refresh
 Settings: e edit one key=value · restart separately
+Backups: s/S source, b create, d download, i inspect
+v verify, u upload local to private GitHub, R restore
 
 Operations
 Enter    Choose an action
@@ -130,6 +132,9 @@ func (m *model) pane(isList bool, width int) string {
 		}
 		title = "Logs · " + source + " · " + state + " · " + m.selected().ID
 	}
+	if !isList && m.mode == browse && m.page == backups {
+		title = "Backups · " + sources[m.source] + " · " + m.selected().ID
+	}
 	if isList {
 		title = fmt.Sprintf("Servers %d", len(m.rows))
 	} else {
@@ -191,7 +196,7 @@ func (m *model) pane(isList bool, width int) string {
 			} else {
 				label = "  " + label
 			}
-		} else if m.mode == browse && m.page == allowlist && strings.HasPrefix(label, "> ") {
+		} else if m.mode == browse && (m.page == allowlist || m.page == backups) && strings.HasPrefix(label, "> ") {
 			label = m.paint(selected, fit(label, width-4))
 		} else if i+start == 0 {
 			label = m.paint(accent, label)
@@ -230,7 +235,7 @@ func (m *model) footer() string {
 	}
 	if m.pending.write {
 		if m.page != overview {
-			return "Applying change · Ctrl+C interrupts waiting, not rollback"
+			return "Working · Ctrl+C interrupts waiting, not rollback"
 		}
 		return "Ctrl+C interrupt (not rollback)   Tab focus"
 	}
@@ -238,6 +243,8 @@ func (m *model) footer() string {
 		return "? help   Esc clear   q quit"
 	}
 	switch m.page {
+	case backups:
+		return m.backupFooter()
 	case logs:
 		if !m.backup {
 			return ": command  Space pause/resume  b backup  ↑↓ scroll  r refresh  ? help"

@@ -15,6 +15,7 @@ import (
 )
 
 type Service struct {
+	requireNew                 bool
 	Config                     config.Config
 	Needs                      azure.Needs
 	Source, From, To, Snapshot string
@@ -147,7 +148,7 @@ func (o Service) Run(ctx context.Context, id, op string, preview bool) (out stri
 			}
 		}
 	}
-	req := host.Request{ID: id, Action: op, From: o.From, Snapshot: o.Snapshot}
+	req := host.Request{ID: id, Action: op, RequireNew: o.requireNew, From: o.From, Snapshot: o.Snapshot}
 	switch op {
 	case "stop":
 		return o.stop(ctx, id, true)

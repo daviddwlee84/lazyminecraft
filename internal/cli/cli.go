@@ -49,7 +49,7 @@ func Root() *cobra.Command {
 			rows = append(rows, tui.Server{ID: id, Edition: s.Edition, World: s.World, Target: o.Target(id), Backup: s.Repo})
 		}
 		sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
-		return tui.Run(cmd.Context(), rows, o.Run, o.Panel, o.Invite)
+		return tui.Run(cmd.Context(), rows, o.Run, o.Panel, o.Invite, o)
 	}
 	group := func(name, short string) *cobra.Command {
 		cmd := &cobra.Command{Use: name, Short: short}
@@ -63,7 +63,9 @@ func Root() *cobra.Command {
 	addShare(root, &path, &machine, &preview)
 	addAdmin(root, &path, &machine, &preview, &yes)
 	addLive(root, &path, &machine, &preview, &yes)
-	backup := group("backup", "Review archive and full snapshots")
+	backup := group("backup", "Review snapshots or download a world archive")
+	addManager(backup, &path, &machine, &preview, &yes)
+	addDownload(backup, &path, &machine, &preview)
 	servers.AddCommand(&cobra.Command{Use: "list", Short: "List registered servers without connecting", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
 		c, e := config.Load(path, false)
 		if e != nil {
